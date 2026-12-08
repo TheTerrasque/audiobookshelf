@@ -36,12 +36,18 @@
 
 ### Audio versions
 
-- **Your library files are never modified.** The M4B encoder and "embed metadata" save their output as a separate *version* of the book in a version store, so library folders can be mounted read-only and the originals are always kept.
+- **The audio tools never modify your library files.** The M4B encoder and "embed metadata" save their output as a separate *version* of the book in a version store, so library folders can be mounted read-only and the originals are always kept.
 - **Name your versions.** Give a version a name when you create it on the tools page (for example "Car mix" or "1.5x"). The item page lists the versions with the encoder settings each was made with.
 - **Pick which version you listen to.** Each user chooses a version per book on the item page (or in the app fork). Streaming, transcoding, downloads and the mobile app all use it. Admins can rename and delete versions.
 - **Clean up the audio while encoding.** The M4B encoder can normalize loudness (EBU R128, with adjustable target, true peak and range), compress dynamic range, add a voice clarity EQ, reduce noise, and change speed from 0.5× to 3× without changing pitch. Chapters are adjusted to match. These options need re-encoding, so they can't be combined with the Copy codec.
 - **Split a book into parts.** The M4B encoder can cut its result into parts of 15, 30 or 60 minutes (or any length), moving each cut to a nearby chapter start. Players play the parts back to back as one book. With the [app fork](https://github.com/TheTerrasque/audiobookshelf-app) you can start listening offline as soon as the first parts are downloaded, and delete parts you've already heard to save space on the phone. Works with the Copy codec too, so an existing M4B can be split without re-encoding.
 - **Sped-up versions keep your place.** Progress and bookmarks stay on the original timeline and are converted for the version you've picked, including offline listening from a downloaded copy, so switching versions never loses your position.
+
+### Organizing books
+
+- **Merge books.** Select several books in a library (for example chapters 1–4 in one folder and chapters 5, 6, 7 in folders of their own) and choose **Merge into one book** from the selection menu. Put them in order and give the book a title; their files are moved into `Disc 1`, `Disc 2`, … subfolders of one folder and play back to back as one book. The first book keeps its progress, collections and playlists; the others are removed.
+- **Split a folder into separate books.** **Split into books** in a book's menu lists its files and lets you choose which book each one belongs to: group them by album tag, by subfolder or one book per file, or cut the list with the scissors to start a new book from a file. Each book gets its own subfolder, title and series number. The first book keeps the progress, collections and playlists.
+- These two move files in your library folder, so the library must be mounted read-write. Every move is logged in the metadata folder under `logs/organize/` so it can be undone by hand. Admins only.
 
 ### Mobile app
 
@@ -67,6 +73,7 @@
 - **Comic file order:** `PATCH /api/items/:id/ebook`. Per-file progress is stored in `mediaProgresses.ebookFileIno` (migration `v2.38.1`).
 - **Versions:** stored under `VERSIONS_PATH` (default `<METADATA_PATH>/versions`). `GET/PATCH/DELETE /api/items/:id/versions[/:versionId]` (rename and delete are admin only), `PATCH /api/me/item/:id/version` to choose one. Migration `v2.38.2-add-media-versions`.
 - **Split into parts:** `partMinutes=<1-600>` on `POST /api/tools/item/:id/encode-m4b`. The encoded m4b is cut with ffmpeg's segment muxer (`-c copy`, no re-encode, gapless) into `<book> - Part NN.m4b` files of one version; the version's `options` record `partMinutes` and `parts`.
+- **Merge and split:** `POST /api/items/merge` with `{ libraryItemIds: [...in order], title }` and `POST /api/items/:id/split` with `{ parts: [{ title, sequence?, fileInos: [...] }] }` (admin only). Merging moves each book's files into `<folder>/Disc N/` (in place when the books' common parent folder holds nothing else, otherwise in a new `<parent>/<title>` folder), rescans the first item at the new path and removes the others. Splitting moves each part's files into `<item folder>/<part title>/`; the first part keeps the item, the others are scanned in as new items. Track order and chapters follow the chosen order, file versions of the changed items are dropped (their folders are kept), and the moves are written to `<METADATA_PATH>/logs/organize/<date>-<merge|split>.json`.
 - **Quick connect link:** `audiobookshelf://connect?address=<server url>&username=<username>`.
 
 </details>

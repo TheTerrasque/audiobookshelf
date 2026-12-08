@@ -144,6 +144,7 @@
     </div>
 
     <modals-podcast-episode-feed v-model="showPodcastEpisodeFeed" :library-item="libraryItem" :episodes="podcastFeedEpisodes" :download-queue="episodeDownloadsQueued" :episodes-downloading="episodesDownloading" />
+    <modals-organize-split-modal v-if="userIsAdminOrUp && isBook" v-model="showSplitModal" :library-item-id="libraryItemId" />
     <modals-bookmarks-modal v-model="showBookmarksModal" :bookmarks="bookmarks" :playback-rate="1" :library-item-id="libraryItemId" hide-create @select="selectBookmark" />
   </div>
 </template>
@@ -183,6 +184,7 @@ export default {
       episodesDownloading: [],
       episodeDownloadsQueued: [],
       showBookmarksModal: false,
+      showSplitModal: false,
       isDescriptionClamped: false,
       showFullDescription: false
     }
@@ -367,6 +369,9 @@ export default {
     showCollectionsButton() {
       return this.isBook && this.userCanUpdate
     },
+    numSplittableFiles() {
+      return (this.libraryItem.libraryFiles || []).filter((lf) => lf.fileType === 'audio' || lf.fileType === 'ebook').length
+    },
     contextMenuItems() {
       const items = []
 
@@ -422,6 +427,14 @@ export default {
         items.push({
           text: this.$strings.LabelShare,
           action: 'share'
+        })
+      }
+
+      // Fork: split a book whose folder holds several books
+      if (this.userIsAdminOrUp && this.isBook && !this.isFile && this.numSplittableFiles > 1) {
+        items.push({
+          text: this.$strings.ButtonSplitIntoBooks,
+          action: 'split'
         })
       }
 
@@ -791,6 +804,8 @@ export default {
         this.deleteLibraryItem()
       } else if (action === 'sendToDevice') {
         this.sendToDevice(data)
+      } else if (action === 'split') {
+        this.showSplitModal = true
       } else if (action === 'share') {
         this.$store.commit('setSelectedLibraryItem', this.libraryItem)
         this.$store.commit('globals/setShareModal', this.mediaItemShare)

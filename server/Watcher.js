@@ -416,14 +416,21 @@ class FolderWatcher extends EventEmitter {
       this.pendingDirsToRemoveFromIgnore.push(path)
     }
 
-    clearTimeout(this.removeFromIgnoreTimer)
-    this.removeFromIgnoreTimer = setTimeout(() => {
-      if (this.pendingDirsToRemoveFromIgnore.includes(path)) {
-        this.pendingDirsToRemoveFromIgnore = this.pendingDirsToRemoveFromIgnore.filter((p) => p !== path)
-        Logger.debug(`[Watcher] removeIgnoreDir: No longer ignoring directory "${path}"`)
-        this.ignoreDirs = this.ignoreDirs.filter((p) => p !== path)
-      }
-    }, 5000)
+    // Fork: one timer per path (a single shared timer left earlier paths ignored forever
+    // when several were released within 5 seconds)
+    if (!this.removeFromIgnoreTimers) this.removeFromIgnoreTimers = new Map()
+    clearTimeout(this.removeFromIgnoreTimers.get(path))
+    this.removeFromIgnoreTimers.set(
+      path,
+      setTimeout(() => {
+        this.removeFromIgnoreTimers.delete(path)
+        if (this.pendingDirsToRemoveFromIgnore.includes(path)) {
+          this.pendingDirsToRemoveFromIgnore = this.pendingDirsToRemoveFromIgnore.filter((p) => p !== path)
+          Logger.debug(`[Watcher] removeIgnoreDir: No longer ignoring directory "${path}"`)
+          this.ignoreDirs = this.ignoreDirs.filter((p) => p !== path)
+        }
+      }, 5000)
+    )
   }
 }
 module.exports = new FolderWatcher()

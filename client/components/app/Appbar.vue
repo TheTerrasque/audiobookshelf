@@ -80,6 +80,7 @@
         </ui-tooltip>
       </div>
     </div>
+    <modals-organize-merge-modal v-if="userIsAdminOrUp && isBookLibrary" v-model="showMergeModal" :library-item-ids="mergeLibraryItemIds" @done="mergeDone" />
   </div>
 </template>
 
@@ -87,7 +88,9 @@
 export default {
   data() {
     return {
-      totalEntities: 0
+      totalEntities: 0,
+      showMergeModal: false,
+      mergeLibraryItemIds: []
     }
   },
   computed: {
@@ -180,6 +183,14 @@ export default {
         action: 'rescan'
       })
 
+      // Fork: merge selected books into one
+      if (this.isBookLibrary && this.selectedMediaItems.length > 1) {
+        options.push({
+          text: this.$strings.ButtonMergeIntoOneBook,
+          action: 'merge'
+        })
+      }
+
       // The limit of 50 is introduced because of the URL length. Each id has 36 chars, so 36 * 40 = 1440
       // + 40 , separators = 1480 chars + base path 280 chars = 1760 chars. This keeps the URL under 2000 chars even with longer domains
       if (this.selectedMediaItems.length <= 40) {
@@ -227,7 +238,14 @@ export default {
         this.batchRescan()
       } else if (action === 'download') {
         this.batchDownload()
+      } else if (action === 'merge') {
+        this.mergeLibraryItemIds = this.selectedMediaItems.map((i) => i.id)
+        this.showMergeModal = true
       }
+    },
+    mergeDone(result) {
+      this.cancelSelectionMode()
+      if (result?.libraryItemId) this.$router.push(`/item/${result.libraryItemId}`)
     },
     async batchRescan() {
       const payload = {
