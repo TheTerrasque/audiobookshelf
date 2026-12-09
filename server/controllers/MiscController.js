@@ -159,6 +159,16 @@ class MiscController {
     if (filteredUpdate.allowedOrigins && !Array.isArray(filteredUpdate.allowedOrigins)) {
       return res.status(400).send('allowedOrigins must be an array')
     }
+    for (const key of ['assistantEndpoint', 'assistantModel', 'assistantApiKey', 'assistantInstructions']) {
+      if (filteredUpdate[key] === undefined) continue
+      if (filteredUpdate[key] !== null && typeof filteredUpdate[key] !== 'string') {
+        return res.status(400).send(`${key} must be a string`)
+      }
+      filteredUpdate[key] = filteredUpdate[key]?.trim() || null
+    }
+    if (filteredUpdate.assistantEndpoint && !/^https?:\/\/[^\s]+$/i.test(filteredUpdate.assistantEndpoint)) {
+      return res.status(400).send('assistantEndpoint must be an http(s) URL')
+    }
 
     const madeUpdates = Database.serverSettings.update(filteredUpdate)
     if (madeUpdates) {

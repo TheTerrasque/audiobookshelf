@@ -1,0 +1,290 @@
+<template>
+  <div v-if="isOpen" class="fixed top-0 right-0 h-full w-full md:w-[28rem] bg-bg border-l border-white/10 shadow-2xl z-60 flex flex-col text-sm" @keydown.esc="close">
+    <div class="flex items-center h-14 px-3 border-b border-white/10 shrink-0">
+      <span class="material-symbols text-xl text-yellow-400 mr-2">auto_awesome</span>
+      <p class="text-base font-semibold grow">{{ $strings.HeaderAssistant }}</p>
+      <ui-tooltip :text="$strings.ButtonNewConversation" direction="bottom">
+        <button type="button" class="w-9 h-9 flex items-center justify-center text-gray-300 hover:text-white" :aria-label="$strings.ButtonNewConversation" @click="reset">
+          <span class="material-symbols text-xl">add_comment</span>
+        </button>
+      </ui-tooltip>
+      <button type="button" class="w-9 h-9 flex items-center justify-center text-gray-300 hover:text-white" :aria-label="$strings.ButtonClose" @click="close">
+        <span class="material-symbols text-2xl">close</span>
+      </button>
+    </div>
+
+    <div ref="scroller" class="grow overflow-y-auto px-3 py-3 space-y-3">
+      <div v-if="!turns.length" class="text-gray-400 space-y-2">
+        <p>{{ $strings.MessageAssistantIntro }}</p>
+        <p class="text-xs">{{ contextLabel }}</p>
+        <div class="flex flex-wrap gap-1 pt-1">
+          <button v-for="ex in examples" :key="ex" type="button" class="px-2 py-1 rounded-full border border-white/20 text-xs text-gray-200 hover:bg-white/10" @click="useExample(ex)">{{ ex }}</button>
+        </div>
+      </div>
+
+      <template v-for="(turn, i) in turns">
+        <div v-if="turn.role === 'user'" :key="'u' + i" class="flex justify-end">
+          <div class="bg-primary rounded-lg px-3 py-2 max-w-[85%] whitespace-pre-wrap break-words">{{ turn.text }}</div>
+        </div>
+        <div v-else :key="'a' + i" class="space-y-2">
+          <p v-if="turn.toolsUsed && turn.toolsUsed.length" class="text-xs text-gray-500">{{ $getString('LabelAssistantLookedUp', [turn.toolsUsed.length]) }}</p>
+          <div v-if="turn.text" class="whitespace-pre-wrap break-words text-gray-100">{{ turn.text }}</div>
+          <div v-for="p in turn.proposals" :key="p.id" class="rounded-lg border border-white/15 bg-primary/40 p-3">
+            <p class="font-semibold mb-1">{{ proposalTitle(p) }}</p>
+            <!-- split -->
+            <ol v-if="p.type === 'split'" class="list-decimal pl-5 space-y-0.5 text-gray-200">
+              <li v-for="(part, j) in p.parts" :key="j">
+                {{ part.title }}<span v-if="part.sequence" class="text-gray-400"> #{{ part.sequence }}</span>
+                <span class="text-gray-400 text-xs"> · {{ $getString('LabelNumFiles', [part.fileInos.length]) }}</span>
+                <template v-if="p.expanded">
+                  <span v-for="f in part.files" :key="f" class="block text-xs text-gray-400 truncate" :title="f">{{ f }}</span>
+                </template>
+              </li>
+            </ol>
+            <!-- merge / collection -->
+            <ol v-else-if="p.type === 'merge' || p.type === 'collection'" class="list-decimal pl-5 space-y-0.5 text-gray-200">
+              <li v-for="item in p.items" :key="item.id" class="truncate" :title="item.path || item.title">{{ item.title }}<span v-if="item.path" class="text-gray-400 text-xs"> · {{ item.path }}</span></li>
+            </ol>
+            <!-- file order -->
+            <ol v-else-if="p.type === 'fileOrder'" class="list-decimal pl-5 space-y-0.5 text-gray-200 text-xs">
+              <li v-for="(f, j) in p.expanded ? p.files : p.files.slice(0, 8)" :key="j" class="truncate" :title="f">{{ f }}</li>
+            </ol>
+            <!-- metadata -->
+            <ul v-else-if="p.type === 'metadata'" class="space-y-0.5 text-gray-200">
+              <li v-for="row in metadataRows(p)" :key="row.label">
+                <span class="text-gray-400">{{ row.label }}:</span> {{ row.value }}
+              </li>
+            </ul>
+            <button v-if="canExpand(p)" type="button" class="text-xs text-gray-400 hover:text-white mt-1" @click="$set(p, 'expanded', !p.expanded)">{{ p.expanded ? $strings.LabelShowLess : $strings.LabelShowMore }}</button>
+
+            <p v-if="p.error" class="text-error text-xs mt-2">{{ p.error }}</p>
+            <div class="flex items-center justify-end mt-2 gap-2">
+              <template v-if="p.status === 'applied'">
+                <span class="text-success text-xs flex items-center"><span class="material-symbols text-base mr-1">check</span>{{ $strings.LabelApplied }}</span>
+                <nuxt-link v-if="p.resultItemId" :to="`/item/${p.resultItemId}`" class="text-xs underline text-gray-300 hover:text-white">{{ $strings.ButtonOpenBook }}</nuxt-link>
+              </template>
+              <template v-else-if="p.status === 'confirm'">
+                <span class="text-xs text-warning grow">{{ $strings.MessageAssistantMovesFiles }}</span>
+                <ui-btn small @click="$set(p, 'status', null)">{{ $strings.ButtonCancel }}</ui-btn>
+                <ui-btn small color="bg-warning" @click="apply(p)">{{ $strings.ButtonMoveFiles }}</ui-btn>
+              </template>
+              <ui-btn v-else small color="bg-success" :loading="p.status === 'applying'" :disabled="sending" @click="applyClick(p)">{{ $strings.ButtonApply }}</ui-btn>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <div v-if="sending" class="flex items-center text-gray-400">
+        <widgets-loading-spinner class="mr-2" />
+        <span>{{ $strings.MessageAssistantThinking }}</span>
+      </div>
+      <p v-if="error" class="text-error whitespace-pre-wrap break-words">{{ error }}</p>
+    </div>
+
+    <form class="border-t border-white/10 p-3 shrink-0" @submit.prevent="send">
+      <p v-if="turns.length" class="text-xs text-gray-500 pb-1 truncate">{{ contextLabel }}</p>
+      <div class="flex items-end gap-2">
+        <textarea ref="input" v-model="input" rows="2" :disabled="sending" :placeholder="$strings.PlaceholderAssistantInput" class="grow resize-none rounded-sm bg-primary text-gray-100 border border-gray-600 px-3 py-2 outline-hidden focus:border-gray-400" @keydown.enter.exact.prevent="send" />
+        <ui-btn type="submit" :disabled="sending || !input.trim()" class="h-10">{{ $strings.ButtonSend }}</ui-btn>
+      </div>
+    </form>
+  </div>
+</template>
+
+<script>
+export default {
+  data() {
+    return {
+      isOpen: false,
+      input: '',
+      history: [],
+      turns: [],
+      notes: [],
+      sending: false,
+      error: null
+    }
+  },
+  computed: {
+    currentLibraryId() {
+      return this.$store.state.libraries.currentLibraryId
+    },
+    currentLibraryName() {
+      return this.$store.getters['libraries/getCurrentLibraryName']
+    },
+    currentItemId() {
+      if (this.$route.name && this.$route.name.startsWith('item-id')) return this.$route.params.id
+      return null
+    },
+    selectedItemIds() {
+      return (this.$store.state.globals.selectedMediaItems || []).map((i) => i.id)
+    },
+    contextLabel() {
+      if (this.selectedItemIds.length) return this.$getString('LabelAssistantContextSelected', [this.selectedItemIds.length])
+      if (this.currentItemId) return this.$strings.LabelAssistantContextItem
+      return this.$getString('LabelAssistantContextLibrary', [this.currentLibraryName || ''])
+    },
+    examples() {
+      if (this.selectedItemIds.length > 1) return [this.$strings.MessageAssistantExampleMergeSelected, this.$strings.MessageAssistantExampleCollection]
+      if (this.currentItemId) return [this.$strings.MessageAssistantExampleSplit, this.$strings.MessageAssistantExampleOrder]
+      return [this.$strings.MessageAssistantExampleMergeSeries, this.$strings.MessageAssistantExampleCollectionSeries]
+    }
+  },
+  methods: {
+    open() {
+      this.isOpen = true
+      this.$nextTick(() => this.$refs.input?.focus())
+    },
+    close() {
+      this.isOpen = false
+    },
+    toggle() {
+      if (this.isOpen) this.close()
+      else this.open()
+    },
+    reset() {
+      if (this.sending) return
+      this.history = []
+      this.turns = []
+      this.notes = []
+      this.error = null
+      this.input = ''
+      this.$nextTick(() => this.$refs.input?.focus())
+    },
+    useExample(text) {
+      this.input = text
+      this.$nextTick(() => this.$refs.input?.focus())
+    },
+    scrollToBottom() {
+      this.$nextTick(() => {
+        const el = this.$refs.scroller
+        if (el) el.scrollTop = el.scrollHeight
+      })
+    },
+    async send() {
+      const text = this.input.trim()
+      if (!text || this.sending) return
+      this.error = null
+      // Tell the model about proposals the user applied since the last message
+      const content = this.notes.length ? `${this.notes.join('\n')}\n\n${text}` : text
+      const messages = [...this.history, { role: 'user', content }]
+      this.turns.push({ role: 'user', text })
+      this.input = ''
+      this.sending = true
+      this.scrollToBottom()
+      try {
+        const result = await this.$axios.$post(
+          '/api/assistant/chat',
+          {
+            messages,
+            context: {
+              libraryId: this.currentLibraryId,
+              libraryItemId: this.currentItemId,
+              selectedItemIds: this.selectedItemIds
+            }
+          },
+          { timeout: 0 }
+        )
+        this.history = result.messages
+        this.notes = []
+        const toolsUsed = []
+        for (const m of result.newMessages || []) {
+          if (m.role === 'assistant' && m.tool_calls) toolsUsed.push(...m.tool_calls.map((tc) => tc.function.name).filter((n) => !n.startsWith('propose_')))
+        }
+        this.turns.push({
+          role: 'assistant',
+          text: result.reply,
+          toolsUsed,
+          proposals: (result.proposals || []).map((p) => ({ ...p, status: null, error: null, expanded: false, resultItemId: null }))
+        })
+      } catch (error) {
+        console.error('Assistant request failed', error)
+        this.error = error.response?.data || error.message
+        // Let the user edit and resend
+        this.turns.pop()
+        this.input = text
+      }
+      this.sending = false
+      this.scrollToBottom()
+    },
+    proposalTitle(p) {
+      switch (p.type) {
+        case 'split':
+          return this.$getString('LabelAssistantProposalSplit', [p.itemTitle, p.parts.length])
+        case 'merge':
+          return this.$getString('LabelAssistantProposalMerge', [p.items.length, p.title])
+        case 'fileOrder':
+          return this.$getString('LabelAssistantProposalOrder', [p.itemTitle])
+        case 'collection':
+          return p.collectionId ? this.$getString('LabelAssistantProposalAddToCollection', [p.items.length, p.name]) : this.$getString('LabelAssistantProposalCollection', [p.name])
+        case 'metadata':
+          return this.$getString('LabelAssistantProposalMetadata', [p.itemTitle])
+      }
+      return p.type
+    },
+    canExpand(p) {
+      return p.type === 'split' || (p.type === 'fileOrder' && p.files.length > 8)
+    },
+    metadataRows(p) {
+      const m = p.metadata
+      const rows = []
+      if (m.title !== undefined) rows.push({ label: this.$strings.LabelTitle, value: m.title })
+      if (m.subtitle !== undefined) rows.push({ label: this.$strings.LabelSubtitle, value: m.subtitle || '-' })
+      if (m.authors) rows.push({ label: this.$strings.LabelAuthors, value: m.authors.map((a) => a.name).join(', ') || '-' })
+      if (m.series) rows.push({ label: this.$strings.LabelSeries, value: m.series.map((s) => (s.sequence ? `${s.name} #${s.sequence}` : s.name)).join(', ') || '-' })
+      return rows
+    },
+    applyClick(p) {
+      if (p.type === 'split' || p.type === 'merge') {
+        this.$set(p, 'status', 'confirm')
+        return
+      }
+      this.apply(p)
+    },
+    async apply(p) {
+      p.status = 'applying'
+      p.error = null
+      try {
+        let note = ''
+        if (p.type === 'split') {
+          const result = await this.$axios.$post(`/api/items/${p.libraryItemId}/split`, { parts: p.parts.map(({ title, sequence, fileInos }) => ({ title, sequence, fileInos })) }, { timeout: 0 })
+          p.resultItemId = p.libraryItemId
+          note = `split done, the books now have ids ${result.libraryItemIds.join(', ')}`
+        } else if (p.type === 'merge') {
+          const result = await this.$axios.$post('/api/items/merge', { libraryItemIds: p.libraryItemIds, title: p.title }, { timeout: 0 })
+          p.resultItemId = result.libraryItemId
+          note = `merge done, the merged book has id ${result.libraryItemId}; the ids ${result.removedLibraryItemIds.join(', ')} no longer exist`
+        } else if (p.type === 'fileOrder') {
+          await this.$axios.$patch(`/api/items/${p.libraryItemId}/tracks`, { orderedFileData: p.orderedFileData })
+          p.resultItemId = p.libraryItemId
+          note = 'the new file order is saved'
+        } else if (p.type === 'collection') {
+          let collection
+          if (p.collectionId) collection = await this.$axios.$post(`/api/collections/${p.collectionId}/batch/add`, { books: p.libraryItemIds })
+          else collection = await this.$axios.$post('/api/collections', { libraryId: p.libraryId, name: p.name, books: p.libraryItemIds })
+          note = `the collection "${p.name}" (id ${collection.id}) is saved`
+        } else if (p.type === 'metadata') {
+          await this.$axios.$patch(`/api/items/${p.libraryItemId}/media`, { metadata: p.metadata })
+          p.resultItemId = p.libraryItemId
+          note = 'the details are saved'
+        }
+        p.status = 'applied'
+        // Merged or split books may no longer exist; don't keep them selected
+        if (p.type === 'merge' || p.type === 'split') this.$store.commit('globals/resetSelectedMediaItems')
+        this.notes.push(`[The user applied proposal ${p.id} (${p.type}): ${note}.]`)
+        this.$toast.success(this.$strings.ToastAssistantApplied)
+      } catch (error) {
+        console.error('Failed to apply proposal', error)
+        p.status = null
+        p.error = error.response?.data || error.message
+        this.notes.push(`[The user tried to apply proposal ${p.id} (${p.type}) but it failed: ${p.error}]`)
+      }
+    }
+  },
+  mounted() {
+    this.$eventBus.$on('toggle-assistant', this.toggle)
+  },
+  beforeDestroy() {
+    this.$eventBus.$off('toggle-assistant', this.toggle)
+  }
+}
+</script>

@@ -25,7 +25,12 @@ const PATCHABLE_SETTINGS_KEYS = new Set([
   'timeFormat',
   'language',
   'chromecastEnabled',
-  'sortingIgnorePrefix'
+  'sortingIgnorePrefix',
+  // Fork: AI assistant
+  'assistantEndpoint',
+  'assistantModel',
+  'assistantApiKey',
+  'assistantInstructions'
 ])
 
 class ServerSettings {
@@ -108,6 +113,12 @@ class ServerSettings {
     this.authOpenIDAdvancedPermsClaim = ''
     this.authOpenIDSubfolderForRedirectURLs = undefined
 
+    // Fork: AI assistant (OpenAI-compatible chat completions endpoint)
+    this.assistantEndpoint = null
+    this.assistantModel = null
+    this.assistantApiKey = null
+    this.assistantInstructions = null
+
     if (settings) {
       this.construct(settings)
     }
@@ -171,6 +182,11 @@ class ServerSettings {
     this.authOpenIDGroupClaim = settings.authOpenIDGroupClaim || ''
     this.authOpenIDAdvancedPermsClaim = settings.authOpenIDAdvancedPermsClaim || ''
     this.authOpenIDSubfolderForRedirectURLs = settings.authOpenIDSubfolderForRedirectURLs
+
+    this.assistantEndpoint = settings.assistantEndpoint || null
+    this.assistantModel = settings.assistantModel || null
+    this.assistantApiKey = settings.assistantApiKey || null
+    this.assistantInstructions = settings.assistantInstructions || null
 
     if (!Array.isArray(this.authActiveAuthMethods)) {
       this.authActiveAuthMethods = ['local']
@@ -280,7 +296,11 @@ class ServerSettings {
       authOpenIDMobileRedirectURIs: this.authOpenIDMobileRedirectURIs, // Do not return to client
       authOpenIDGroupClaim: this.authOpenIDGroupClaim, // Do not return to client
       authOpenIDAdvancedPermsClaim: this.authOpenIDAdvancedPermsClaim, // Do not return to client
-      authOpenIDSubfolderForRedirectURLs: this.authOpenIDSubfolderForRedirectURLs
+      authOpenIDSubfolderForRedirectURLs: this.authOpenIDSubfolderForRedirectURLs,
+      assistantEndpoint: this.assistantEndpoint,
+      assistantModel: this.assistantModel,
+      assistantApiKey: this.assistantApiKey, // Do not return to client
+      assistantInstructions: this.assistantInstructions
     }
   }
 
@@ -304,6 +324,9 @@ class ServerSettings {
     delete json.authOpenIDMobileRedirectURIs
     delete json.authOpenIDGroupClaim
     delete json.authOpenIDAdvancedPermsClaim
+    json.assistantApiKeySet = !!this.assistantApiKey
+    delete json.assistantApiKey
+    json.assistantEnabled = !!(this.assistantEndpoint && this.assistantModel)
     json.timeZone = ServerSettings.getHostTimeZone()
     return json
   }

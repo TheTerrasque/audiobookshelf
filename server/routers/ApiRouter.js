@@ -20,6 +20,7 @@ const PlaylistController = require('../controllers/PlaylistController')
 const MeController = require('../controllers/MeController')
 const MediaVersionController = require('../controllers/MediaVersionController')
 const ItemOrganizeController = require('../controllers/ItemOrganizeController')
+const AssistantController = require('../controllers/AssistantController')
 const BackupController = require('../controllers/BackupController')
 const LibraryItemController = require('../controllers/LibraryItemController')
 const SeriesController = require('../controllers/SeriesController')
@@ -358,6 +359,12 @@ class ApiRouter {
     this.router.post('/upload', requireUploadPermission, fileUploadParser, MiscController.handleUpload.bind(this))
     this.router.get('/tasks', MiscController.getTasks.bind(this))
     this.router.patch('/settings', MiscController.updateServerSettings.bind(this))
+
+    //
+    // Fork: AI assistant
+    //
+    this.router.post('/assistant/chat', AssistantController.chat.bind(this))
+    this.router.get('/assistant/models', AssistantController.models.bind(this))
     this.router.patch('/sorting-prefixes', MiscController.updateSortingPrefixes.bind(this))
     this.router.post('/authorize', MiscController.authorize.bind(this))
     this.router.get('/tags', MiscController.getAllTags.bind(this))

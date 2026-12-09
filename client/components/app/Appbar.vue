@@ -36,6 +36,12 @@
           </ui-tooltip>
         </nuxt-link>
 
+        <button v-if="assistantEnabled" type="button" class="hover:text-gray-200 cursor-pointer w-8 h-8 flex items-center justify-center mx-1" :aria-label="$strings.HeaderAssistant" @click="toggleAssistant">
+          <ui-tooltip :text="$strings.HeaderAssistant" direction="bottom" class="flex items-center">
+            <span class="material-symbols text-2xl">auto_awesome</span>
+          </ui-tooltip>
+        </button>
+
         <nuxt-link v-if="userIsAdminOrUp" to="/config" class="hover:text-gray-200 cursor-pointer w-8 h-8 flex items-center justify-center mx-1">
           <ui-tooltip :text="$strings.HeaderSettings" direction="bottom" class="flex items-center">
             <span class="material-symbols text-2xl" aria-label="System Settings" role="button">&#xe8b8;</span>
@@ -73,6 +79,10 @@
           <ui-icon-btn :disabled="processingBatch" icon="delete" bg-color="bg-error" class="mx-1.5" @click="batchDeleteClick" />
         </ui-tooltip>
 
+        <ui-tooltip v-if="assistantEnabled" :text="$strings.HeaderAssistant" direction="bottom">
+          <ui-icon-btn :disabled="processingBatch" icon="auto_awesome" class="mx-1.5" @click="toggleAssistant" />
+        </ui-tooltip>
+
         <ui-context-menu-dropdown v-if="contextMenuItems.length && !processingBatch" :items="contextMenuItems" class="ml-1" @action="contextMenuAction" />
 
         <ui-tooltip :text="$strings.LabelDeselectAll" direction="bottom" class="flex items-center">
@@ -94,6 +104,9 @@ export default {
     }
   },
   computed: {
+    assistantEnabled() {
+      return this.userIsAdminOrUp && !!this.$store.state.serverSettings?.assistantEnabled
+    },
     currentLibrary() {
       return this.$store.getters['libraries/getCurrentLibrary']
     },
@@ -204,6 +217,9 @@ export default {
     }
   },
   methods: {
+    toggleAssistant() {
+      this.$eventBus.$emit('toggle-assistant')
+    },
     requestBatchQuickEmbed() {
       const payload = {
         message: this.$strings.MessageConfirmQuickEmbed,

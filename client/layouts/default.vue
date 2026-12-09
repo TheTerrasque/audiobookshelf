@@ -22,6 +22,7 @@
     <modals-raw-cover-preview-modal />
     <modals-share-modal />
     <prompt-confirm />
+    <app-assistant-panel v-if="showAssistant" />
     <readers-reader />
   </div>
 </template>
@@ -60,6 +61,9 @@ export default {
     },
     currentLibraryId() {
       return this.$store.state.libraries.currentLibraryId
+    },
+    showAssistant() {
+      return this.$store.getters['user/getIsAdminOrUp'] && !!this.$store.state.serverSettings?.assistantEnabled
     },
     isShowingSideRail() {
       if (!this.$route.name) return false
