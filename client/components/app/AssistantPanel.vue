@@ -31,26 +31,31 @@
           <div v-if="turn.text" class="whitespace-pre-wrap break-words text-gray-100">{{ turn.text }}</div>
           <div v-for="p in turn.proposals" :key="p.id" class="rounded-lg border border-white/15 bg-primary/40 p-3">
             <p class="font-semibold mb-1">{{ proposalTitle(p) }}</p>
-            <!-- split -->
-            <ol v-if="p.type === 'split'" class="list-decimal pl-5 space-y-0.5 text-gray-200">
-              <li v-for="(part, j) in p.parts" :key="j">
-                {{ part.title }}<span v-if="part.sequence" class="text-gray-400"> #{{ part.sequence }}</span>
-                <span class="text-gray-400 text-xs"> · {{ $getString('LabelNumFiles', [part.fileInos.length]) }}</span>
-                <template v-if="p.expanded">
-                  <span v-for="f in part.files" :key="f" class="block text-xs text-gray-400 truncate" :title="f">{{ f }}</span>
-                </template>
-              </li>
-            </ol>
-            <!-- merge / collection -->
-            <ol v-else-if="p.type === 'merge' || p.type === 'collection'" class="list-decimal pl-5 space-y-0.5 text-gray-200">
-              <li v-for="item in p.items" :key="item.id" class="truncate" :title="item.path || item.title">{{ item.title }}<span v-if="item.path" class="text-gray-400 text-xs"> · {{ item.path }}</span></li>
-            </ol>
-            <!-- file order -->
-            <ol v-else-if="p.type === 'fileOrder'" class="list-decimal pl-5 space-y-0.5 text-gray-200 text-xs">
-              <li v-for="(f, j) in p.expanded ? p.files : p.files.slice(0, 8)" :key="j" class="truncate" :title="f">{{ f }}</li>
-            </ol>
+            <!-- Long file paths scroll sideways instead of being cut off -->
+            <div v-if="p.type !== 'metadata'" class="overflow-x-auto pb-1">
+              <!-- split -->
+              <ol v-if="p.type === 'split'" class="list-decimal pl-5 space-y-0.5 text-gray-200 w-max min-w-full">
+                <li v-for="(part, j) in p.parts" :key="j" class="whitespace-nowrap">
+                  {{ part.title }}<span v-if="part.sequence" class="text-gray-400"> #{{ part.sequence }}</span>
+                  <span class="text-gray-400 text-xs"> · {{ $getString('LabelNumFiles', [part.fileInos.length]) }}</span>
+                  <template v-if="p.expanded">
+                    <span v-for="f in part.files" :key="f" class="block text-xs text-gray-400 whitespace-nowrap">{{ f }}</span>
+                  </template>
+                </li>
+              </ol>
+              <!-- merge / collection -->
+              <ol v-else-if="p.type === 'merge' || p.type === 'collection'" class="list-decimal pl-5 space-y-0.5 text-gray-200 w-max min-w-full">
+                <li v-for="item in p.items" :key="item.id" class="whitespace-nowrap">
+                  {{ item.title }}<span v-if="item.path" class="text-gray-400 text-xs"> · {{ item.path }}</span>
+                </li>
+              </ol>
+              <!-- file order -->
+              <ol v-else-if="p.type === 'fileOrder'" class="list-decimal pl-5 space-y-0.5 text-gray-200 text-xs w-max min-w-full">
+                <li v-for="(f, j) in p.expanded ? p.files : p.files.slice(0, 8)" :key="j" class="whitespace-nowrap">{{ f }}</li>
+              </ol>
+            </div>
             <!-- metadata -->
-            <ul v-else-if="p.type === 'metadata'" class="space-y-0.5 text-gray-200">
+            <ul v-else class="space-y-0.5 text-gray-200 break-words">
               <li v-for="row in metadataRows(p)" :key="row.label">
                 <span class="text-gray-400">{{ row.label }}:</span> {{ row.value }}
               </li>
