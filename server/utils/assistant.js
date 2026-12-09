@@ -197,6 +197,57 @@ async function loadItem(user, libraryItemId) {
   return libraryItem
 }
 
+const PAGE_TYPES = ['series', 'collection', 'author']
+const MAX_PAGE_BOOKS = 100
+
+/**
+ * The books shown on the series, collection or author page the user has open.
+ *
+ * @returns {Promise<{type:string, name:string, books:{id:string, title:string, sequence?:string, path:string}[], more:number}|null>}
+ */
+async function pageBooks(user, page) {
+  if (!page || !PAGE_TYPES.includes(page.type) || typeof page.id !== 'string' || !page.id) return null
+  let name = null
+  let bookIds = []
+  const sequences = new Map()
+  if (page.type === 'series') {
+    const series = await Database.seriesModel.findByPk(page.id)
+    if (!series) return null
+    name = series.name
+    const links = await Database.bookSeriesModel.findAll({ where: { seriesId: series.id } })
+    for (const link of links) sequences.set(link.bookId, link.sequence || null)
+    bookIds = links.map((l) => l.bookId)
+  } else if (page.type === 'author') {
+    const author = await Database.authorModel.findByPk(page.id)
+    if (!author) return null
+    name = author.name
+    bookIds = (await Database.bookAuthorModel.findAll({ where: { authorId: author.id } })).map((l) => l.bookId)
+  } else {
+    const collection = await Database.collectionModel.findByPk(page.id)
+    if (!collection) return null
+    name = collection.name
+    const links = await Database.collectionBookModel.findAll({ where: { collectionId: collection.id }, order: [['order', 'ASC']] })
+    bookIds = links.map((l) => l.bookId)
+  }
+  if (!bookIds.length) return { type: page.type, name, books: [], more: 0 }
+
+  const items = (await Database.libraryItemModel.findAllExpandedWhere({ mediaId: bookIds })).filter((li) => user.checkCanAccessLibraryItem(li))
+  const position = (li) => bookIds.indexOf(li.mediaId)
+  if (page.type === 'series') {
+    items.sort((a, b) => String(sequences.get(a.mediaId) ?? '').localeCompare(String(sequences.get(b.mediaId) ?? ''), undefined, { numeric: true }) || position(a) - position(b))
+  } else if (page.type === 'collection') {
+    items.sort((a, b) => position(a) - position(b))
+  } else {
+    items.sort((a, b) => (a.media.title || '').localeCompare(b.media.title || ''))
+  }
+  const books = items.slice(0, MAX_PAGE_BOOKS).map((li) => {
+    const book = { id: li.id, title: li.media.title, path: li.relPath }
+    if (page.type === 'series') book.sequence = sequences.get(li.mediaId) || undefined
+    return book
+  })
+  return { type: page.type, name, books, more: Math.max(0, items.length - books.length) }
+}
+
 async function getLibrary(user, libraryId) {
   const library = libraryId ? await Database.libraryModel.findByPk(libraryId) : null
   if (!library || !user.checkCanAccessLibrary(library.id)) throw new AssistantError(`No library with id "${libraryId}"`)
@@ -820,6 +871,13 @@ function systemPrompt(context, extra, vision = false) {
   if (context.libraryId) where.push(`Current library id: ${context.libraryId}${context.libraryName ? ` (${context.libraryName})` : ''}.`)
   if (context.libraryItemId) where.push(`The user is ${context.itemIsPlaying ? 'listening to' : 'looking at'} the book with id ${context.libraryItemId}${context.libraryItemTitle ? ` ("${context.libraryItemTitle}")` : ''}. "This book" means this one.`)
   if (context.selectedItemIds?.length) where.push(`The user has selected these books: ${context.selectedItemIds.join(', ')}. "These books" means these.`)
+  if (context.page) {
+    const { type, name, books, more } = context.page
+    const list = books.map((b) => `${b.id}: "${b.title}"${b.sequence ? ` (#${b.sequence})` : ''}, folder "${b.path}"`).join('; ')
+    const intro = `The user has the ${type} page "${name}" open, showing ${books.length + more} book(s)`
+    const meaning = context.selectedItemIds?.length ? '' : ' "These books" means these.'
+    where.push(books.length ? `${intro}: ${list}${more ? `; and ${more} more` : ''}.${meaning}` : `${intro}.`)
+  }
   if (vision) lines.push('You can look at covers and image files with view_image, for example to check that a cover shows the right book before proposing it.')
   if (where.length) lines.push(where.join(' '))
   if (extra) lines.push(extra)
@@ -853,7 +911,7 @@ function sanitizeHistory(messages) {
  *
  * @param {import('../models/User')} user
  * @param {Object[]} history messages without the system prompt; the last one is the user's
- * @param {Object} context {libraryId, libraryItemId, itemIsPlaying, selectedItemIds}
+ * @param {Object} context {libraryId, libraryItemId, itemIsPlaying, selectedItemIds, page: {type, id}}
  * @param {(toolName:string) => void} [onProgress] called before each tool runs
  * @returns {Promise<{messages:Object[], reply:string, proposals:Object[]}>}
  */
@@ -867,6 +925,10 @@ async function chat(user, history, context = {}, onProgress = () => {}) {
     itemIsPlaying: context.itemIsPlaying === true,
     selectedItemIds: Array.isArray(context.selectedItemIds) ? context.selectedItemIds.filter((id) => typeof id === 'string').slice(0, 200) : []
   }
+  cleanContext.page = await pageBooks(user, context.page).catch((error) => {
+    Logger.warn(`[assistant] Could not read the open page`, error)
+    return null
+  })
   if (cleanContext.libraryId) {
     const library = await Database.libraryModel.findByPk(cleanContext.libraryId)
     if (library && user.checkCanAccessLibrary(library.id)) cleanContext.libraryName = library.name
@@ -948,6 +1010,7 @@ async function chat(user, history, context = {}, onProgress = () => {}) {
 }
 
 module.exports = {
+  pageBooks,
   AssistantError,
   isConfigured,
   listModels,

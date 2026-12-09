@@ -183,17 +183,29 @@ export default {
     contextItemId() {
       return this.currentItemId || this.playingItemId
     },
+    contextPage() {
+      // A series, collection or author page: its books are "these books"
+      const name = this.$route.name || ''
+      const id = this.$route.params.id
+      if (!id) return null
+      if (name === 'library-library-series-id') return { type: 'series', id }
+      if (name === 'collection-id') return { type: 'collection', id }
+      if (name === 'author-id') return { type: 'author', id }
+      return null
+    },
     selectedItemIds() {
       return (this.$store.state.globals.selectedMediaItems || []).map((i) => i.id)
     },
     contextLabel() {
       if (this.selectedItemIds.length) return this.$getString('LabelAssistantContextSelected', [this.selectedItemIds.length])
       if (this.currentItemId) return this.$strings.LabelAssistantContextItem
+      if (this.contextPage) return this.$strings[`LabelAssistantContextPage${this.contextPage.type[0].toUpperCase()}${this.contextPage.type.slice(1)}`]
       if (this.playingItemId) return this.$strings.LabelAssistantContextPlaying
       return this.$getString('LabelAssistantContextLibrary', [this.currentLibraryName || ''])
     },
     examples() {
       if (this.selectedItemIds.length > 1) return [this.$strings.MessageAssistantExampleMergeSelected, this.$strings.MessageAssistantExampleCollection]
+      if (this.contextPage) return [this.$strings.MessageAssistantExampleFixTitles, this.$strings.MessageAssistantExampleSeriesNumbers]
       if (this.contextItemId) return [this.$strings.MessageAssistantExampleSplit, this.$strings.MessageAssistantExampleOrder]
       return [this.$strings.MessageAssistantExampleMergeSeries, this.$strings.MessageAssistantExampleCollectionSeries]
     }
@@ -247,7 +259,8 @@ export default {
             libraryId: this.currentLibraryId,
             libraryItemId: this.contextItemId,
             itemIsPlaying: !this.currentItemId && !!this.playingItemId,
-            selectedItemIds: this.selectedItemIds
+            selectedItemIds: this.selectedItemIds,
+            page: this.currentItemId ? null : this.contextPage
           }
         })
         const result = await this.waitForJob(jobId)

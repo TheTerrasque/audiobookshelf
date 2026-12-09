@@ -50,6 +50,16 @@ describe('assistant', () => {
   })
 
   describe('systemPrompt', () => {
+    it('lists the books on an open series page as "these books"', () => {
+      const page = { type: 'series', name: 'Planetfall', books: [{ id: 'li1', title: 'Newman, E: 1 Planetfall', sequence: '1', path: 'Emma Newman/Planetfall' }], more: 0 }
+      const prompt = assistant.systemPrompt({ page }, '')
+      expect(prompt).to.include('series page "Planetfall"')
+      expect(prompt).to.include('li1: "Newman, E: 1 Planetfall" (#1), folder "Emma Newman/Planetfall"')
+      expect(prompt).to.include('"These books" means these.')
+      // a selection wins over the page
+      expect(assistant.systemPrompt({ page, selectedItemIds: ['li9'] }, '').match(/"These books" means these/g)).to.have.length(1)
+    })
+
     it('describes what the user is looking at', () => {
       const prompt = assistant.systemPrompt({ libraryId: 'lib1', libraryName: 'Books', libraryItemId: 'li1', libraryItemTitle: 'Dune', selectedItemIds: ['a', 'b'] }, 'Name folders "Author/Title".')
       expect(prompt).to.include('lib1 (Books)')
