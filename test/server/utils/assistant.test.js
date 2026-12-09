@@ -56,6 +56,12 @@ describe('assistant', () => {
       expect(prompt).to.include('li1 ("Dune")')
       expect(prompt).to.include('a, b')
       expect(prompt).to.include('Name folders "Author/Title".')
+      expect(prompt).to.include('looking at the book')
+    })
+
+    it('says when the book is the one playing', () => {
+      const prompt = assistant.systemPrompt({ libraryItemId: 'li1', libraryItemTitle: 'Dune', itemIsPlaying: true, selectedItemIds: [] })
+      expect(prompt).to.include('listening to the book with id li1 ("Dune")')
     })
   })
 

@@ -285,6 +285,7 @@
   "LabelAssistantApiKeySaved": "Saved (type to replace)",
   "LabelAssistantContextItem": "Talking about this book",
   "LabelAssistantContextLibrary": "Talking about the library {0}",
+  "LabelAssistantContextPlaying": "Talking about the book that's playing",
   "LabelAssistantContextSelected": "Talking about the {0} selected books",
   "LabelAssistantEndpoint": "Endpoint URL",
   "LabelAssistantEndpointHelp": "Base URL of the API, usually ending in /v1. The server calls {url}/chat/completions.",

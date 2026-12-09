@@ -506,7 +506,7 @@ function systemPrompt(context, extra) {
   ]
   const where = []
   if (context.libraryId) where.push(`Current library id: ${context.libraryId}${context.libraryName ? ` (${context.libraryName})` : ''}.`)
-  if (context.libraryItemId) where.push(`The user is looking at the book with id ${context.libraryItemId}${context.libraryItemTitle ? ` ("${context.libraryItemTitle}")` : ''}. "This book" means this one.`)
+  if (context.libraryItemId) where.push(`The user is ${context.itemIsPlaying ? 'listening to' : 'looking at'} the book with id ${context.libraryItemId}${context.libraryItemTitle ? ` ("${context.libraryItemTitle}")` : ''}. "This book" means this one.`)
   if (context.selectedItemIds?.length) where.push(`The user has selected these books: ${context.selectedItemIds.join(', ')}. "These books" means these.`)
   if (where.length) lines.push(where.join(' '))
   if (extra) lines.push(extra)
@@ -540,7 +540,7 @@ function sanitizeHistory(messages) {
  *
  * @param {import('../models/User')} user
  * @param {Object[]} history messages without the system prompt; the last one is the user's
- * @param {Object} context {libraryId, libraryItemId, selectedItemIds}
+ * @param {Object} context {libraryId, libraryItemId, itemIsPlaying, selectedItemIds}
  * @returns {Promise<{messages:Object[], reply:string, proposals:Object[]}>}
  */
 async function chat(user, history, context = {}) {
@@ -550,6 +550,7 @@ async function chat(user, history, context = {}) {
   const cleanContext = {
     libraryId: typeof context.libraryId === 'string' ? context.libraryId : null,
     libraryItemId: typeof context.libraryItemId === 'string' ? context.libraryItemId : null,
+    itemIsPlaying: context.itemIsPlaying === true,
     selectedItemIds: Array.isArray(context.selectedItemIds) ? context.selectedItemIds.filter((id) => typeof id === 'string').slice(0, 200) : []
   }
   if (cleanContext.libraryId) {

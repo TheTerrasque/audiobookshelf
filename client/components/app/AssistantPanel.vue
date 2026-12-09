@@ -115,17 +115,26 @@ export default {
       if (this.$route.name && this.$route.name.startsWith('item-id')) return this.$route.params.id
       return null
     },
+    playingItemId() {
+      // The book in the player counts as "this book" when no book page is open
+      const item = this.$store.state.streamLibraryItem
+      return item && item.mediaType === 'book' ? item.id : null
+    },
+    contextItemId() {
+      return this.currentItemId || this.playingItemId
+    },
     selectedItemIds() {
       return (this.$store.state.globals.selectedMediaItems || []).map((i) => i.id)
     },
     contextLabel() {
       if (this.selectedItemIds.length) return this.$getString('LabelAssistantContextSelected', [this.selectedItemIds.length])
       if (this.currentItemId) return this.$strings.LabelAssistantContextItem
+      if (this.playingItemId) return this.$strings.LabelAssistantContextPlaying
       return this.$getString('LabelAssistantContextLibrary', [this.currentLibraryName || ''])
     },
     examples() {
       if (this.selectedItemIds.length > 1) return [this.$strings.MessageAssistantExampleMergeSelected, this.$strings.MessageAssistantExampleCollection]
-      if (this.currentItemId) return [this.$strings.MessageAssistantExampleSplit, this.$strings.MessageAssistantExampleOrder]
+      if (this.contextItemId) return [this.$strings.MessageAssistantExampleSplit, this.$strings.MessageAssistantExampleOrder]
       return [this.$strings.MessageAssistantExampleMergeSeries, this.$strings.MessageAssistantExampleCollectionSeries]
     }
   },
@@ -178,7 +187,8 @@ export default {
             messages,
             context: {
               libraryId: this.currentLibraryId,
-              libraryItemId: this.currentItemId,
+              libraryItemId: this.contextItemId,
+              itemIsPlaying: !this.currentItemId && !!this.playingItemId,
               selectedItemIds: this.selectedItemIds
             }
           },
