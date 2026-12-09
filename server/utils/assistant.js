@@ -555,9 +555,10 @@ function sanitizeHistory(messages) {
  * @param {import('../models/User')} user
  * @param {Object[]} history messages without the system prompt; the last one is the user's
  * @param {Object} context {libraryId, libraryItemId, itemIsPlaying, selectedItemIds}
+ * @param {(toolName:string) => void} [onProgress] called before each tool runs
  * @returns {Promise<{messages:Object[], reply:string, proposals:Object[]}>}
  */
-async function chat(user, history, context = {}) {
+async function chat(user, history, context = {}, onProgress = () => {}) {
   const settings = Database.serverSettings
   if (!isConfigured(settings)) throw new AssistantError('The assistant is not set up', 404)
 
@@ -613,6 +614,7 @@ async function chat(user, history, context = {}) {
         } catch {
           throw new AssistantError('The tool arguments are not valid JSON')
         }
+        onProgress(name)
         const value = await handler({ user, context: cleanContext }, args || {})
         if (name.startsWith('propose_')) {
           const proposal = { id: tc.id, ...value }

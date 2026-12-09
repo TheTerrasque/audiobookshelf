@@ -77,6 +77,7 @@
       <div v-if="sending" class="flex items-center text-gray-400">
         <widgets-loading-spinner class="mr-2" />
         <span>{{ $strings.MessageAssistantThinking }}</span>
+        <span v-if="progressTools.length" class="ml-2 text-xs text-gray-500">{{ $getString('LabelAssistantLookedUp', [progressTools.length]) }}</span>
       </div>
       <p v-if="error" class="text-error whitespace-pre-wrap break-words">{{ error }}</p>
     </div>
@@ -101,6 +102,7 @@ export default {
       turns: [],
       notes: [],
       sending: false,
+      progressTools: [],
       error: null
     }
   },
@@ -181,19 +183,16 @@ export default {
       this.sending = true
       this.scrollToBottom()
       try {
-        const result = await this.$axios.$post(
-          '/api/assistant/chat',
-          {
-            messages,
-            context: {
-              libraryId: this.currentLibraryId,
-              libraryItemId: this.contextItemId,
-              itemIsPlaying: !this.currentItemId && !!this.playingItemId,
-              selectedItemIds: this.selectedItemIds
-            }
-          },
-          { timeout: 0 }
-        )
+        const { jobId } = await this.$axios.$post('/api/assistant/chat', {
+          messages,
+          context: {
+            libraryId: this.currentLibraryId,
+            libraryItemId: this.contextItemId,
+            itemIsPlaying: !this.currentItemId && !!this.playingItemId,
+            selectedItemIds: this.selectedItemIds
+          }
+        })
+        const result = await this.waitForJob(jobId)
         this.history = result.messages
         this.notes = []
         const toolsUsed = []
@@ -208,13 +207,46 @@ export default {
         })
       } catch (error) {
         console.error('Assistant request failed', error)
-        this.error = error.response?.data || error.message
+        this.error = this.errorText(error)
         // Let the user edit and resend
         this.turns.pop()
         this.input = text
       }
       this.sending = false
+      this.progressTools = []
       this.scrollToBottom()
+    },
+    /**
+     * The server runs the chat in the background (so proxy timeouts can't cut it off); poll until it's done.
+     * A few failed polls in a row (network blips, proxy restarts) are retried before giving up.
+     */
+    async waitForJob(jobId) {
+      let failures = 0
+      while (true) {
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+        let status
+        try {
+          status = await this.$axios.$get(`/api/assistant/chat/${jobId}`)
+          failures = 0
+        } catch (error) {
+          if (error.response?.status === 404 || ++failures >= 5) throw error
+          continue
+        }
+        if (status.status === 'running') {
+          this.progressTools = (status.tools || []).filter((n) => !n.startsWith('propose_'))
+        } else if (status.status === 'error') {
+          throw new Error(status.error)
+        } else {
+          return status.result
+        }
+      }
+    },
+    /** A readable message for a failed request; proxies answer timeouts and outages with HTML pages. */
+    errorText(error) {
+      const data = error.response?.data
+      if (typeof data === 'string' && data.trim() && !data.trim().startsWith('<')) return data
+      if (error.response) return this.$getString('MessageAssistantRequestFailed', [error.response.status])
+      return error.message
     },
     proposalTitle(p) {
       switch (p.type) {
@@ -285,7 +317,7 @@ export default {
       } catch (error) {
         console.error('Failed to apply proposal', error)
         p.status = null
-        p.error = error.response?.data || error.message
+        p.error = this.errorText(error)
         this.notes.push(`[The user tried to apply proposal ${p.id} (${p.type}) but it failed: ${p.error}]`)
       }
     }

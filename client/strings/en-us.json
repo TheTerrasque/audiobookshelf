@@ -839,6 +839,7 @@
   "MessageAssistantIntro": "Ask me to merge, split, reorder or group books. I look things up and propose changes; nothing changes until you press Apply.",
   "MessageAssistantModelNotListed": "\"{0}\" is not one of them.",
   "MessageAssistantMovesFiles": "This moves files on disk.",
+  "MessageAssistantRequestFailed": "The request failed (HTTP {0}). If Audiobookshelf is behind a reverse proxy, check its logs.",
   "MessageAssistantSettingsHelp": "An AI assistant that helps organize books: merging, splitting, file order, collections and details. It only proposes changes; you apply each one. Works with any OpenAI-compatible chat endpoint that supports tool calls, such as llama.cpp, Ollama, vLLM, LM Studio or OpenAI. Leave the endpoint empty to hide the assistant.",
   "MessageAssistantThinking": "Working on it...",
   "MessageAuthenticationLegacyTokenWarning": "Legacy API tokens will be removed in the future. Use <a href=\"/config/api-keys\">API Keys</a> instead.",

@@ -364,6 +364,7 @@ class ApiRouter {
     // Fork: AI assistant
     //
     this.router.post('/assistant/chat', AssistantController.chat.bind(this))
+    this.router.get('/assistant/chat/:jobId', AssistantController.chatStatus.bind(this))
     this.router.get('/assistant/models', AssistantController.models.bind(this))
     this.router.patch('/sorting-prefixes', MiscController.updateSortingPrefixes.bind(this))
     this.router.post('/authorize', MiscController.authorize.bind(this))
