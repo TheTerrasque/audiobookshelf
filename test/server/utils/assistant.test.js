@@ -50,6 +50,15 @@ describe('assistant', () => {
   })
 
   describe('systemPrompt', () => {
+    it('lists the books on screen when no page list is given', () => {
+      const visibleBooks = [{ id: 'li1', title: 'Planetfall', series: 'Planetfall #1', path: 'Emma Newman/Planetfall' }]
+      const prompt = assistant.systemPrompt({ visibleBooks }, '')
+      expect(prompt).to.include("These 1 book(s) are on the user's screen")
+      expect(prompt).to.include('li1: "Planetfall" (Planetfall #1), folder "Emma Newman/Planetfall"')
+      const withPage = assistant.systemPrompt({ visibleBooks, page: { type: 'series', name: 'S', books: [], more: 0 } }, '')
+      expect(withPage).to.not.include("on the user's screen")
+    })
+
     it('lists the books on an open series page as "these books"', () => {
       const page = { type: 'series', name: 'Planetfall', books: [{ id: 'li1', title: 'Newman, E: 1 Planetfall', sequence: '1', path: 'Emma Newman/Planetfall' }], more: 0 }
       const prompt = assistant.systemPrompt({ page }, '')

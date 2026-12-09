@@ -151,6 +151,7 @@
 </template>
 
 <script>
+import { visibleItems } from '@/plugins/visibleItems'
 export default {
   data() {
     return {
@@ -191,6 +192,7 @@ export default {
       if (name === 'library-library-series-id') return { type: 'series', id }
       if (name === 'collection-id') return { type: 'collection', id }
       if (name === 'author-id') return { type: 'author', id }
+      if (name === 'playlist-id') return { type: 'playlist', id }
       return null
     },
     selectedItemIds() {
@@ -201,6 +203,7 @@ export default {
       if (this.currentItemId) return this.$strings.LabelAssistantContextItem
       if (this.contextPage) return this.$strings[`LabelAssistantContextPage${this.contextPage.type[0].toUpperCase()}${this.contextPage.type.slice(1)}`]
       if (this.playingItemId) return this.$strings.LabelAssistantContextPlaying
+      if ((this.$route.name || '').startsWith('library-library')) return this.$strings.LabelAssistantContextScreen
       return this.$getString('LabelAssistantContextLibrary', [this.currentLibraryName || ''])
     },
     examples() {
@@ -260,7 +263,8 @@ export default {
             libraryItemId: this.contextItemId,
             itemIsPlaying: !this.currentItemId && !!this.playingItemId,
             selectedItemIds: this.selectedItemIds,
-            page: this.currentItemId ? null : this.contextPage
+            page: this.currentItemId ? null : this.contextPage,
+            visibleItems: this.currentItemId || this.contextPage ? [] : visibleItems()
           }
         })
         const result = await this.waitForJob(jobId)

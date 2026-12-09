@@ -197,7 +197,7 @@ async function loadItem(user, libraryItemId) {
   return libraryItem
 }
 
-const PAGE_TYPES = ['series', 'collection', 'author']
+const PAGE_TYPES = ['series', 'collection', 'author', 'playlist']
 const MAX_PAGE_BOOKS = 100
 
 /**
@@ -222,6 +222,12 @@ async function pageBooks(user, page) {
     if (!author) return null
     name = author.name
     bookIds = (await Database.bookAuthorModel.findAll({ where: { authorId: author.id } })).map((l) => l.bookId)
+  } else if (page.type === 'playlist') {
+    const playlist = await Database.playlistModel.findByPk(page.id)
+    if (!playlist || playlist.userId !== user.id) return null
+    name = playlist.name
+    const links = await Database.playlistMediaItemModel.findAll({ where: { playlistId: playlist.id, mediaItemType: 'book' }, order: [['order', 'ASC']] })
+    bookIds = links.map((l) => l.mediaItemId)
   } else {
     const collection = await Database.collectionModel.findByPk(page.id)
     if (!collection) return null
@@ -235,7 +241,7 @@ async function pageBooks(user, page) {
   const position = (li) => bookIds.indexOf(li.mediaId)
   if (page.type === 'series') {
     items.sort((a, b) => String(sequences.get(a.mediaId) ?? '').localeCompare(String(sequences.get(b.mediaId) ?? ''), undefined, { numeric: true }) || position(a) - position(b))
-  } else if (page.type === 'collection') {
+  } else if (page.type === 'collection' || page.type === 'playlist') {
     items.sort((a, b) => position(a) - position(b))
   } else {
     items.sort((a, b) => (a.media.title || '').localeCompare(b.media.title || ''))
@@ -246,6 +252,30 @@ async function pageBooks(user, page) {
     return book
   })
   return { type: page.type, name, books, more: Math.max(0, items.length - books.length) }
+}
+
+/**
+ * The books whose cards are on screen, in screen order (sent by the panel).
+ *
+ * @param {{id:string, seriesName?:string}[]} visible
+ * @returns {Promise<{id:string, title:string, series?:string, path:string, shownAs?:string}[]>}
+ */
+async function visibleBooks(user, visible) {
+  if (!Array.isArray(visible)) return []
+  const entries = visible.filter((v) => v && typeof v.id === 'string').slice(0, MAX_PAGE_BOOKS)
+  if (!entries.length) return []
+  const items = (await Database.libraryItemModel.findAllExpandedWhere({ id: entries.map((e) => e.id) })).filter((li) => li.isBook && user.checkCanAccessLibraryItem(li))
+  const byId = new Map(items.map((li) => [li.id, li]))
+  return entries
+    .filter((e) => byId.has(e.id))
+    .map((e) => {
+      const li = byId.get(e.id)
+      const series = (li.media.series || [])[0]
+      const book = { id: li.id, title: li.media.title, path: li.relPath }
+      if (series) book.series = series.bookSeries?.sequence ? `${series.name} #${series.bookSeries.sequence}` : series.name
+      if (typeof e.seriesName === 'string') book.shownAs = `in the collapsed series card "${e.seriesName.slice(0, 200)}"`
+      return book
+    })
 }
 
 async function getLibrary(user, libraryId) {
@@ -877,6 +907,10 @@ function systemPrompt(context, extra, vision = false) {
     const intro = `The user has the ${type} page "${name}" open, showing ${books.length + more} book(s)`
     const meaning = context.selectedItemIds?.length ? '' : ' "These books" means these.'
     where.push(books.length ? `${intro}: ${list}${more ? `; and ${more} more` : ''}.${meaning}` : `${intro}.`)
+  } else if (context.visibleBooks?.length) {
+    const list = context.visibleBooks.map((b) => `${b.id}: "${b.title}"${b.series ? ` (${b.series})` : ''}, folder "${b.path}"${b.shownAs ? `, ${b.shownAs}` : ''}`).join('; ')
+    const meaning = context.selectedItemIds?.length ? '' : ' "These books" or "the books here" means these; more may be off screen, so use the tools when the user means a whole list or library.'
+    where.push(`These ${context.visibleBooks.length} book(s) are on the user's screen, top to bottom: ${list}.${meaning}`)
   }
   if (vision) lines.push('You can look at covers and image files with view_image, for example to check that a cover shows the right book before proposing it.')
   if (where.length) lines.push(where.join(' '))
@@ -911,7 +945,7 @@ function sanitizeHistory(messages) {
  *
  * @param {import('../models/User')} user
  * @param {Object[]} history messages without the system prompt; the last one is the user's
- * @param {Object} context {libraryId, libraryItemId, itemIsPlaying, selectedItemIds, page: {type, id}}
+ * @param {Object} context {libraryId, libraryItemId, itemIsPlaying, selectedItemIds, page: {type, id}, visibleItems: [{id, seriesName?}]}
  * @param {(toolName:string) => void} [onProgress] called before each tool runs
  * @returns {Promise<{messages:Object[], reply:string, proposals:Object[]}>}
  */
@@ -929,6 +963,12 @@ async function chat(user, history, context = {}, onProgress = () => {}) {
     Logger.warn(`[assistant] Could not read the open page`, error)
     return null
   })
+  if (!cleanContext.page) {
+    cleanContext.visibleBooks = await visibleBooks(user, context.visibleItems).catch((error) => {
+      Logger.warn(`[assistant] Could not read the books on screen`, error)
+      return []
+    })
+  }
   if (cleanContext.libraryId) {
     const library = await Database.libraryModel.findByPk(cleanContext.libraryId)
     if (library && user.checkCanAccessLibrary(library.id)) cleanContext.libraryName = library.name
@@ -1011,6 +1051,7 @@ async function chat(user, history, context = {}, onProgress = () => {}) {
 
 module.exports = {
   pageBooks,
+  visibleBooks,
   AssistantError,
   isConfigured,
   listModels,

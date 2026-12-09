@@ -138,6 +138,7 @@
 <script>
 import Vue from 'vue'
 import MoreMenu from '@/components/widgets/MoreMenu'
+import { registerCard, unregisterCard } from '@/plugins/visibleItems'
 
 export default {
   props: {
@@ -1102,6 +1103,10 @@ export default {
     if (this.bookMount) {
       this.setEntity(this.bookMount)
     }
+    registerCard(this)
+  },
+  beforeDestroy() {
+    unregisterCard(this)
   }
 }
 </script>
