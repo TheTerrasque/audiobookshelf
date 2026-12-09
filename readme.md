@@ -47,7 +47,25 @@
 - **Split a folder into separate books.** **Split into books** in a book's menu lists its files and lets you choose which book each one belongs to: group them by album tag, by subfolder or one book per file, or cut the list with the scissors to start a new book from a file. Each book gets its own subfolder, title and series number. The first book keeps the progress, collections and playlists.
 - **Move a book to another folder.** The assistant can move a book's folder, for example to tidy a library into `Author/Series/01 - Title` folders. The book keeps its progress, collections, details, track order and chapters; folders left empty are removed.
 - These move files in your library folder, so the library must be mounted read-write. Every move is logged in the metadata folder under `logs/organize/` so it can be undone by hand. Admins only.
-- **AI assistant.** Point the server at an AI model under **Settings → Assistant** and an assistant button appears in the top bar. Ask it in plain words: "split this into separate books", "merge these into one book", "sort the files in the right reading order", "organize this series into a collection", fill in a book's details or cover from an online search, leave ad or sample files out of playback, rename or reorder a collection, or fix titles, authors, narrators, genres, tags and series numbers, or move books into `Author/Series/Title` folders. When it suggests several changes you can tick the ones you want and apply them together. If your model can see images, turn on **The model can see images** and it can look at covers to check them, for example to spot a placeholder or the wrong edition. It knows what you're looking at: "this book" is the book page you have open, or the book that's playing when no book page is open, and "these books" are the books you've selected, or the books on the series, collection, author or playlist page you have open, or else the books on your screen (on the bookshelf, home page or search results). On the bookshelf it also knows the filter, sort order and how many books the list holds. It looks through your library and suggests each change as a card with an **Apply** button; nothing changes until you press it. It works with any OpenAI-compatible endpoint that supports tool calls: a local model in llama.cpp, Ollama, vLLM or LM Studio, or a hosted one. Hidden until it's set up. Admins only.
+
+### AI assistant
+
+An assistant panel that tidies up your library from plain-language requests. Open it from the button in the top bar.
+
+- **Set it up.** Under **Settings → Assistant**, enter an OpenAI-compatible endpoint that supports tool calls: a local model in llama.cpp, Ollama, vLLM or LM Studio, or a hosted one. The button stays hidden until this is set up. Admins only.
+- **Ask in plain words.** For example:
+  - "split this into separate books" or "merge these into one book"
+  - "sort the files in the right reading order", or leave ad and sample files out of playback
+  - "organize this series into a collection", or rename or reorder a collection
+  - fill in a book's details or cover from an online search
+  - fix titles, authors, narrators, genres, tags and series numbers
+  - move books into `Author/Series/Title` folders
+- **Nothing changes until you approve it.** Each suggested change appears as a card with an **Apply** button. When there are several, tick the ones you want and apply them together.
+- **It knows what you're looking at.**
+  - "This book" is the book page you have open, or the book that's playing.
+  - "These books" are the books you've selected, the books on the series, collection, author or playlist page you have open, or otherwise the books on your screen (bookshelf, home page or search results).
+  - On the bookshelf it also knows the filter, the sort order and how many books the list holds.
+- **It can look at covers.** If your model can see images, turn on **The model can see images**, and it can check covers, for example to spot a placeholder or the wrong edition.
 
 ### Mobile app
 
