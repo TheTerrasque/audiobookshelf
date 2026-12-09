@@ -2,6 +2,7 @@
 const Logger = require('../Logger')
 const Database = require('../Database')
 const libraryItemsBookFilters = require('./queries/libraryItemsBookFilters')
+const BookFinder = require('../finders/BookFinder')
 
 /**
  * Fork: AI assistant for organizing the library.
@@ -130,8 +131,22 @@ function itemDetails(itemJson) {
   const audioFiles = [...(media.audioFiles || [])].sort((a, b) => (a.exclude ? 1e9 : a.index) - (b.exclude ? 1e9 : b.index))
   const ebookFiles = (itemJson.libraryFiles || []).filter((f) => f.fileType === 'ebook')
   const otherFiles = (itemJson.libraryFiles || []).filter((f) => f.fileType !== 'ebook' && f.fileType !== 'audio')
+  const metadata = media.metadata || {}
   const details = {
     ...summary,
+    narrators: metadata.narrators?.length ? metadata.narrators : undefined,
+    genres: metadata.genres?.length ? metadata.genres : undefined,
+    tags: media.tags?.length ? media.tags : undefined,
+    publishedYear: metadata.publishedYear || undefined,
+    publisher: metadata.publisher || undefined,
+    language: metadata.language || undefined,
+    isbn: metadata.isbn || undefined,
+    asin: metadata.asin || undefined,
+    explicit: metadata.explicit || undefined,
+    abridged: metadata.abridged || undefined,
+    description: metadata.description ? truncate(stripHtml(metadata.description), 600) : undefined,
+    hasCover: !!media.coverPath,
+    imageFiles: (itemJson.libraryFiles || []).filter((f) => f.fileType === 'image').map((f) => ({ ino: f.ino, path: f.metadata?.relPath })),
     libraryId: itemJson.libraryId,
     folderId: itemJson.folderId,
     audioFiles: audioFiles.slice(0, MAX_FILES_LISTED).map((af) => {
@@ -149,10 +164,21 @@ function itemDetails(itemJson) {
       }
     }),
     ebookFiles: ebookFiles.map((f) => ({ ino: f.ino, path: f.metadata?.relPath })),
-    otherFiles: otherFiles.slice(0, 50).map((f) => f.metadata?.relPath)
+    otherFiles: otherFiles.filter((f) => f.fileType !== 'image').slice(0, 50).map((f) => f.metadata?.relPath)
   }
   if (audioFiles.length > MAX_FILES_LISTED) details.note = `Only the first ${MAX_FILES_LISTED} of ${audioFiles.length} audio files are listed`
   return details
+}
+
+function stripHtml(text) {
+  return String(text)
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function truncate(text, max) {
+  return text.length > max ? text.slice(0, max) + '…' : text
 }
 
 async function loadItem(user, libraryItemId) {
@@ -251,14 +277,29 @@ const TOOLS = [
   },
   {
     name: 'propose_file_order',
-    description: 'Propose a new order for the files of one book: either its audio files (playback order) or its ebook files (reading order, for books with several ebook files such as comic volumes). Give only audio inos or only ebook inos, and list every one of that kind (for audio, every file that is not excluded), in the new order. Files are not moved. The user must approve it.',
+    description: 'Propose a new order for the files of one book: either its audio files (playback order) or its ebook files (reading order, for books with several ebook files such as comic volumes). Give only audio inos or only ebook inos, and list every one of that kind (for audio, every file that is not excluded), in the new order. For audio you can also leave files out of playback (ads, duplicates, samples) with excludeInos, or bring an excluded file back by listing it in orderedInos. Files are not moved or deleted. The user must approve it.',
     parameters: {
       type: 'object',
       properties: {
         libraryItemId: { type: 'string' },
-        orderedInos: { type: 'array', items: { type: 'string' } }
+        orderedInos: { type: 'array', items: { type: 'string' } },
+        excludeInos: { type: 'array', items: { type: 'string' }, description: 'Audio files to leave out of playback' }
       },
       required: ['libraryItemId', 'orderedInos']
+    }
+  },
+  {
+    name: 'search_online_metadata',
+    description: 'Look a book up in an online metadata provider (the same search as the Match tab). Returns candidates with title, authors, narrators, series, year, publisher, description, genres, ISBN/ASIN and a cover image URL. Use it to fill in missing details or find a cover, then propose the changes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        author: { type: 'string' },
+        provider: { type: 'string', description: 'Provider such as google, audible, audible.uk, openlibrary, itunes, fantlab. Defaults to the library\'s provider.' },
+        libraryItemId: { type: 'string', description: 'Book being looked up; sets the default provider from its library' }
+      },
+      required: ['title']
     }
   },
   {
@@ -275,8 +316,35 @@ const TOOLS = [
     }
   },
   {
+    name: 'propose_collection_update',
+    description: 'Propose changing an existing collection: rename it, change its description, or set its books (the full list in the new order; books left out are removed from the collection, new ones are added). Only the fields given are changed. The user must approve it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        collectionId: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        libraryItemIds: { type: 'array', items: { type: 'string' }, description: 'All books the collection should hold, in order' }
+      },
+      required: ['collectionId']
+    }
+  },
+  {
+    name: 'propose_cover',
+    description: 'Propose a new cover for one book: an image file already in the book folder (imageIno from get_item) or an image URL (for example from search_online_metadata). The user sees the image before applying.',
+    parameters: {
+      type: 'object',
+      properties: {
+        libraryItemId: { type: 'string' },
+        imageIno: { type: 'string' },
+        url: { type: 'string' }
+      },
+      required: ['libraryItemId']
+    }
+  },
+  {
     name: 'propose_metadata',
-    description: 'Propose changing the title, subtitle, authors or series of one book. Only the fields given are changed; series and authors replace the current lists. The user must approve it.',
+    description: 'Propose changing the details of one book. Only the fields given are changed; list fields (authors, narrators, series, genres, tags) replace the current lists, and an empty string clears a text field. The user must approve it.',
     parameters: {
       type: 'object',
       properties: {
@@ -284,6 +352,17 @@ const TOOLS = [
         title: { type: 'string' },
         subtitle: { type: 'string' },
         authors: { type: 'array', items: { type: 'string' } },
+        narrators: { type: 'array', items: { type: 'string' } },
+        genres: { type: 'array', items: { type: 'string' } },
+        tags: { type: 'array', items: { type: 'string' } },
+        description: { type: 'string', description: 'Plain text or simple HTML' },
+        publisher: { type: 'string' },
+        publishedYear: { type: 'string' },
+        language: { type: 'string' },
+        isbn: { type: 'string' },
+        asin: { type: 'string' },
+        explicit: { type: 'boolean' },
+        abridged: { type: 'boolean' },
         series: {
           type: 'array',
           items: {
@@ -356,6 +435,45 @@ const toolHandlers = {
       name: c.name,
       books: (c.books || []).map((b) => ({ id: b.id, title: b.media?.metadata?.title }))
     }))
+  },
+
+  async search_online_metadata({ user, context }, args) {
+    const title = typeof args.title === 'string' ? args.title.trim() : ''
+    if (!title) throw new AssistantError('title is required')
+    const author = typeof args.author === 'string' ? args.author.trim() : ''
+    let provider = typeof args.provider === 'string' && /^[a-z0-9.\-]+$/i.test(args.provider) ? args.provider : null
+    if (!provider) {
+      let libraryId = context.libraryId
+      if (typeof args.libraryItemId === 'string') libraryId = (await loadItem(user, args.libraryItemId)).libraryId
+      const library = libraryId ? await Database.libraryModel.findByPk(libraryId) : null
+      provider = library?.provider || 'google'
+    }
+    let results
+    try {
+      results = await BookFinder.search(null, provider, title, author)
+    } catch (error) {
+      throw new AssistantError(`The ${provider} search failed: ${error.message}`)
+    }
+    const list = (v) => (Array.isArray(v) ? v : typeof v === 'string' && v ? v.split(/,\s*/) : undefined)
+    return {
+      provider,
+      results: (results || []).slice(0, 5).map((r) => ({
+        title: r.title,
+        subtitle: r.subtitle || undefined,
+        authors: list(r.author),
+        narrators: list(r.narrator),
+        series: Array.isArray(r.series) ? r.series.map((sr) => ({ name: sr.series || sr.name, sequence: sr.sequence || null })) : undefined,
+        publishedYear: r.publishedYear || undefined,
+        publisher: r.publisher || undefined,
+        language: r.language || undefined,
+        genres: list(r.genres),
+        isbn: r.isbn || undefined,
+        asin: r.asin || undefined,
+        durationMinutes: r.duration || undefined,
+        description: r.description ? truncate(stripHtml(r.description), 800) : undefined,
+        coverUrl: r.cover || undefined
+      }))
+    }
   },
 
   async propose_split({ user }, args) {
@@ -438,11 +556,16 @@ const toolHandlers = {
         files: orderedInos.map((ino) => ebookFiles.find((lf) => lf.ino === ino).metadata?.relPath || ino)
       }
     }
-    const unknown = orderedInos.filter((ino) => !included.some((af) => af.ino === ino))
-    if (unknown.length) throw new AssistantError(`These inos are not included audio files of this book: ${unknown.join(', ')}. To order ebook files, give only ebook inos.`)
-    const missing = included.filter((af) => !orderedInos.includes(af.ino))
-    if (missing.length) throw new AssistantError(`Every included audio file must be listed. Missing: ${missing.map((af) => af.ino).join(', ')}`)
-    const excluded = audioFiles.filter((af) => af.exclude)
+    const excludeInos = args.excludeInos === undefined ? [] : stringArray(args.excludeInos, 'excludeInos')
+    const isAudio = (ino) => audioFiles.some((af) => af.ino === ino)
+    const unknown = [...orderedInos, ...excludeInos].filter((ino) => !isAudio(ino))
+    if (unknown.length) throw new AssistantError(`These inos are not audio files of this book: ${unknown.join(', ')}. To order ebook files, give only ebook inos.`)
+    if (orderedInos.some((ino) => excludeInos.includes(ino))) throw new AssistantError('A file cannot be both in orderedInos and excludeInos')
+    if (!orderedInos.length) throw new AssistantError('At least one audio file must stay in playback')
+    // Files not mentioned keep their state: excluded ones stay excluded, included ones must be listed
+    const missing = included.filter((af) => !orderedInos.includes(af.ino) && !excludeInos.includes(af.ino))
+    if (missing.length) throw new AssistantError(`Every included audio file must be in orderedInos or excludeInos. Missing: ${missing.map((af) => af.ino).join(', ')}`)
+    const excluded = audioFiles.filter((af) => excludeInos.includes(af.ino) || (af.exclude && !orderedInos.includes(af.ino)))
     const fileName = (ino) => audioFiles.find((af) => af.ino === ino)?.metadata?.relPath || ino
     return {
       type: 'fileOrder',
@@ -450,7 +573,10 @@ const toolHandlers = {
       libraryItemId: libraryItem.id,
       itemTitle: libraryItem.media.title,
       orderedFileData: [...orderedInos.map((ino) => ({ ino, exclude: false })), ...excluded.map((af) => ({ ino: af.ino, exclude: true }))],
-      files: orderedInos.map(fileName)
+      files: orderedInos.map(fileName),
+      // Only files whose state changes, so the card shows what is new
+      excludedFiles: excludeInos.filter((ino) => !audioFiles.find((af) => af.ino === ino).exclude).map(fileName),
+      includedAgainFiles: orderedInos.filter((ino) => audioFiles.find((af) => af.ino === ino).exclude).map(fileName)
     }
   },
 
@@ -482,12 +608,70 @@ const toolHandlers = {
     }
   },
 
+  async propose_collection_update({ user }, args) {
+    const collection = typeof args.collectionId === 'string' ? await Database.collectionModel.findByPk(args.collectionId) : null
+    if (!collection || !user.checkCanAccessLibrary(collection.libraryId)) throw new AssistantError(`No collection with id "${args.collectionId}"`)
+    const expanded = await collection.getOldJsonExpanded(user)
+    const currentIds = (expanded?.books || []).map((b) => b.id)
+    const change = { type: 'collectionUpdate', collectionId: collection.id, collectionName: collection.name }
+    if (typeof args.name === 'string' && args.name.trim() && args.name.trim() !== collection.name) change.name = args.name.trim()
+    if (typeof args.description === 'string' && args.description.trim() !== (collection.description || '')) change.description = args.description.trim() || null
+    if (args.libraryItemIds !== undefined) {
+      const ids = stringArray(args.libraryItemIds, 'libraryItemIds')
+      if (new Set(ids).size !== ids.length) throw new AssistantError('libraryItemIds has duplicates')
+      const items = []
+      for (const id of ids) {
+        const li = await loadItem(user, id)
+        if (!li.isBook || li.libraryId !== collection.libraryId) throw new AssistantError(`"${id}" is not a book in the collection's library`)
+        items.push(li)
+      }
+      const sameBooks = ids.length === currentIds.length && ids.every((id, i) => id === currentIds[i])
+      if (!sameBooks) {
+        change.libraryItemIds = ids
+        change.items = items.map((li) => ({ id: li.id, title: li.media.title, isNew: !currentIds.includes(li.id) }))
+        change.addIds = ids.filter((id) => !currentIds.includes(id))
+        change.removeIds = currentIds.filter((id) => !ids.includes(id))
+        change.removed = (expanded.books || []).filter((b) => change.removeIds.includes(b.id)).map((b) => ({ id: b.id, title: b.media?.metadata?.title }))
+      }
+    }
+    if (!change.name && change.description === undefined && !change.libraryItemIds) throw new AssistantError('Nothing to change')
+    return change
+  },
+
+  async propose_cover({ user }, args) {
+    const libraryItem = await loadItem(user, args.libraryItemId)
+    if (!libraryItem.isBook) throw new AssistantError('Only books are supported')
+    const proposal = { type: 'cover', libraryItemId: libraryItem.id, itemTitle: libraryItem.media.title }
+    if (typeof args.imageIno === 'string' && args.imageIno) {
+      const file = libraryItem.libraryFiles.find((lf) => lf.ino === args.imageIno && lf.fileType === 'image')
+      if (!file) throw new AssistantError(`"${args.imageIno}" is not an image file of this book`)
+      proposal.coverPath = file.metadata.path
+      proposal.fileName = file.metadata.relPath
+    } else if (typeof args.url === 'string' && /^https?:\/\/\S+$/i.test(args.url.trim())) {
+      proposal.url = args.url.trim()
+    } else {
+      throw new AssistantError('Give an imageIno from get_item or an http(s) image url')
+    }
+    return proposal
+  },
+
   async propose_metadata({ user }, args) {
     const libraryItem = await loadItem(user, args.libraryItemId)
     if (!libraryItem.isBook) throw new AssistantError('Only books are supported')
     const metadata = {}
+    let tags
     if (typeof args.title === 'string' && args.title.trim()) metadata.title = args.title.trim()
-    if (typeof args.subtitle === 'string') metadata.subtitle = args.subtitle.trim() || null
+    for (const key of ['subtitle', 'description', 'publisher', 'publishedYear', 'language', 'isbn', 'asin']) {
+      if (typeof args[key] === 'string') metadata[key] = args[key].trim() || null
+      else if (key === 'publishedYear' && typeof args[key] === 'number') metadata[key] = String(args[key])
+    }
+    for (const key of ['explicit', 'abridged']) {
+      if (typeof args[key] === 'boolean') metadata[key] = args[key]
+    }
+    for (const key of ['narrators', 'genres']) {
+      if (args[key] !== undefined) metadata[key] = [...new Set(stringArray(args[key], key).map((v) => v.trim()))]
+    }
+    if (args.tags !== undefined) tags = [...new Set(stringArray(args.tags, 'tags').map((v) => v.trim()))]
     if (args.authors !== undefined) {
       metadata.authors = stringArray(args.authors, 'authors').map((name) => ({ name: name.trim() }))
     }
@@ -495,13 +679,15 @@ const toolHandlers = {
       if (!Array.isArray(args.series) || args.series.some((s) => typeof s?.name !== 'string' || !s.name.trim())) throw new AssistantError('series must be a list of {name, sequence}')
       metadata.series = args.series.map((s) => ({ name: s.name.trim(), sequence: s.sequence != null && String(s.sequence).trim() ? String(s.sequence).trim() : null }))
     }
-    if (!Object.keys(metadata).length) throw new AssistantError('Nothing to change')
-    return {
+    if (!Object.keys(metadata).length && !tags) throw new AssistantError('Nothing to change')
+    const proposal = {
       type: 'metadata',
       libraryItemId: libraryItem.id,
       itemTitle: libraryItem.media.title,
       metadata
     }
+    if (tags) proposal.tags = tags
+    return proposal
   }
 }
 
@@ -511,10 +697,12 @@ const toolHandlers = {
 function systemPrompt(context, extra) {
   const lines = [
     'You are the library assistant in Audiobookshelf, an audiobook server. You help an admin organize their books.',
-    'You can look things up with the search_library, list_items_in_folder, get_item and list_collections tools.',
+    'You can look things up with the search_library, list_items_in_folder, get_item and list_collections tools, and look books up online with search_online_metadata.',
     'You cannot change anything yourself. To change something, call a propose_* tool. Each proposal is shown to the user with an Apply button, and nothing happens until they press it. After proposing, tell the user briefly what you proposed.',
     'How the library works: each book is one folder on disk. Subfolders named "Disc 1", "CD 2" and so on belong to their parent book. A book can also be a single audio file. Files are identified by their ino.',
     'Merging moves the files of several books into Disc subfolders of one folder. Splitting moves groups of files into a new subfolder per book. Use the file order tool when only the playback order is wrong.',
+    'You can propose: splitting and merging books, file order (and leaving audio files out of playback), collections (new, add to, or change one), covers, and book details (title, subtitle, authors, narrators, series, genres, tags, description, publisher, year, language, ISBN, ASIN, explicit, abridged). You cannot delete books, files or collections, rename folders, edit chapters, or change playlists and listening progress; say so if asked.',
+    'When you fill in details from an online search, only propose values that clearly belong to the same book, and keep good existing values.',
     'Use only ids and inos you got from a tool; never invent them. Call get_item before proposing a split or a file order, and use file names, track tags, album tags and durations to work out the right grouping and order.',
     'If a request is ambiguous, ask a short question instead of guessing. Keep answers short. Plain text, no tables.'
   ]

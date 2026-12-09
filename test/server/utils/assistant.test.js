@@ -133,4 +133,75 @@ describe('assistant', () => {
       }
     })
   })
+
+  describe('proposal tools', () => {
+    let stub
+    const user = { checkCanAccessLibrary: () => true, checkCanAccessLibraryItem: () => true }
+    const book = {
+      id: 'li1',
+      libraryId: 'lib1',
+      isBook: true,
+      media: {
+        title: 'Dune',
+        audioFiles: [
+          { ino: 'a1', index: 1, metadata: { relPath: '01.mp3' } },
+          { ino: 'a2', index: 2, metadata: { relPath: '02.mp3' } },
+          { ino: 'ad', index: -1, exclude: true, metadata: { relPath: 'ad.mp3' } }
+        ]
+      },
+      libraryFiles: [
+        { ino: 'a1', fileType: 'audio', metadata: { relPath: '01.mp3', path: '/books/Dune/01.mp3' } },
+        { ino: 'img', fileType: 'image', metadata: { relPath: 'cover.jpg', path: '/books/Dune/cover.jpg' } }
+      ]
+    }
+    const ctx = { user, context: {} }
+
+    beforeEach(() => {
+      stub = sinon.stub(Database, 'libraryItemModel').get(() => ({ getExpandedById: async (id) => (id === 'li1' ? book : null) }))
+    })
+    afterEach(() => stub.restore())
+
+    it('proposes the extra book details', async () => {
+      const p = await assistant.toolHandlers.propose_metadata(ctx, { libraryItemId: 'li1', narrators: ['Scott Brick', 'Scott Brick'], genres: ['Sci-Fi'], tags: ['classic'], publishedYear: 1965, abridged: false, description: '' })
+      expect(p.metadata).to.deep.equal({ narrators: ['Scott Brick'], genres: ['Sci-Fi'], publishedYear: '1965', abridged: false, description: null })
+      expect(p.tags).to.deep.equal(['classic'])
+    })
+
+    it('leaves audio files out of playback and brings excluded ones back', async () => {
+      const p = await assistant.toolHandlers.propose_file_order(ctx, { libraryItemId: 'li1', orderedInos: ['a2', 'ad'], excludeInos: ['a1'] })
+      expect(p.orderedFileData).to.deep.equal([
+        { ino: 'a2', exclude: false },
+        { ino: 'ad', exclude: false },
+        { ino: 'a1', exclude: true }
+      ])
+      expect(p.excludedFiles).to.deep.equal(['01.mp3'])
+      expect(p.includedAgainFiles).to.deep.equal(['ad.mp3'])
+    })
+
+    it('still requires every included audio file to be placed', async () => {
+      let error
+      try {
+        await assistant.toolHandlers.propose_file_order(ctx, { libraryItemId: 'li1', orderedInos: ['a2'] })
+      } catch (e) {
+        error = e
+      }
+      expect(error?.message).to.include('Missing: a1')
+    })
+
+    it('proposes a cover from a file in the folder or from a url', async () => {
+      const local = await assistant.toolHandlers.propose_cover(ctx, { libraryItemId: 'li1', imageIno: 'img' })
+      expect(local.coverPath).to.equal('/books/Dune/cover.jpg')
+      const remote = await assistant.toolHandlers.propose_cover(ctx, { libraryItemId: 'li1', url: 'https://covers.example/dune.jpg' })
+      expect(remote.url).to.equal('https://covers.example/dune.jpg')
+      for (const bad of [{ imageIno: 'a1' }, { url: 'file:///etc/passwd' }]) {
+        let error
+        try {
+          await assistant.toolHandlers.propose_cover(ctx, { libraryItemId: 'li1', ...bad })
+        } catch (e) {
+          error = e
+        }
+        expect(error).to.be.instanceOf(assistant.AssistantError)
+      }
+    })
+  })
 })

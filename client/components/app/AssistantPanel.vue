@@ -36,7 +36,7 @@
             </label>
             <p v-else class="font-semibold mb-1">{{ proposalTitle(p) }}</p>
             <!-- Long file paths scroll sideways instead of being cut off -->
-            <div v-if="p.type !== 'metadata'" class="overflow-x-auto pb-1">
+            <div v-if="['split', 'merge', 'collection', 'fileOrder', 'collectionUpdate'].includes(p.type)" class="overflow-x-auto pb-1">
               <!-- split -->
               <ol v-if="p.type === 'split'" class="list-decimal pl-5 space-y-0.5 text-gray-200 w-max min-w-full">
                 <li v-for="(part, j) in p.parts" :key="j" class="whitespace-nowrap">
@@ -55,8 +55,37 @@
               </ol>
               <!-- file order -->
               <ol v-else-if="p.type === 'fileOrder'" class="list-decimal pl-5 space-y-0.5 text-gray-200 text-xs w-max min-w-full">
-                <li v-for="(f, j) in p.expanded ? p.files : p.files.slice(0, 8)" :key="j" class="whitespace-nowrap">{{ f }}</li>
+                <li v-for="(f, j) in p.expanded ? p.files : p.files.slice(0, 8)" :key="j" class="whitespace-nowrap">
+                  {{ f }}<span v-if="p.includedAgainFiles && p.includedAgainFiles.includes(f)" class="text-success"> · {{ $strings.LabelAssistantIncludedAgain }}</span>
+                </li>
               </ol>
+              <template v-if="p.type === 'fileOrder' && p.excludedFiles && p.excludedFiles.length">
+                <p class="text-xs text-gray-400 mt-1">{{ $strings.LabelAssistantExcluded }}</p>
+                <span v-for="f in p.excludedFiles" :key="'x' + f" class="block text-xs text-warning whitespace-nowrap pl-5">{{ f }}</span>
+              </template>
+              <!-- collection change -->
+              <template v-if="p.type === 'collectionUpdate'">
+                <p v-if="p.name" class="text-gray-200">
+                  <span class="text-gray-400">{{ $strings.LabelName }}:</span> {{ p.name }}
+                </p>
+                <p v-if="p.description !== undefined" class="text-gray-200 whitespace-normal break-words">
+                  <span class="text-gray-400">{{ $strings.LabelDescription }}:</span> {{ p.description || '-' }}
+                </p>
+                <ol v-if="p.items" class="list-decimal pl-5 space-y-0.5 text-gray-200 w-max min-w-full">
+                  <li v-for="item in p.items" :key="item.id" class="whitespace-nowrap">
+                    {{ item.title }}<span v-if="item.isNew" class="text-success text-xs"> · {{ $strings.LabelAssistantAdded }}</span>
+                  </li>
+                </ol>
+                <template v-if="p.removed && p.removed.length">
+                  <p class="text-xs text-gray-400 mt-1">{{ $strings.LabelAssistantRemoved }}</p>
+                  <span v-for="item in p.removed" :key="'r' + item.id" class="block text-xs text-warning line-through whitespace-nowrap pl-5">{{ item.title }}</span>
+                </template>
+              </template>
+            </div>
+            <!-- cover -->
+            <div v-else-if="p.type === 'cover'" class="flex items-start gap-3">
+              <img v-if="p.url" :src="p.url" class="w-24 rounded-sm bg-black/30" referrerpolicy="no-referrer" alt="" />
+              <p class="text-xs text-gray-300 break-all">{{ p.fileName || p.url }}</p>
             </div>
             <!-- metadata -->
             <ul v-else class="space-y-0.5 text-gray-200 break-words">
@@ -285,6 +314,10 @@ export default {
           return p.collectionId ? this.$getString('LabelAssistantProposalAddToCollection', [p.items.length, p.name]) : this.$getString('LabelAssistantProposalCollection', [p.name])
         case 'metadata':
           return this.$getString('LabelAssistantProposalMetadata', [p.itemTitle])
+        case 'collectionUpdate':
+          return this.$getString('LabelAssistantProposalCollectionUpdate', [p.collectionName])
+        case 'cover':
+          return this.$getString('LabelAssistantProposalCover', [p.itemTitle])
       }
       return p.type
     },
@@ -298,6 +331,26 @@ export default {
       if (m.subtitle !== undefined) rows.push({ label: this.$strings.LabelSubtitle, value: m.subtitle || '-' })
       if (m.authors) rows.push({ label: this.$strings.LabelAuthors, value: m.authors.map((a) => a.name).join(', ') || '-' })
       if (m.series) rows.push({ label: this.$strings.LabelSeries, value: m.series.map((s) => (s.sequence ? `${s.name} #${s.sequence}` : s.name)).join(', ') || '-' })
+      if (m.narrators) rows.push({ label: this.$strings.LabelNarrators, value: m.narrators.join(', ') || '-' })
+      if (m.genres) rows.push({ label: this.$strings.LabelGenres, value: m.genres.join(', ') || '-' })
+      if (p.tags) rows.push({ label: this.$strings.LabelTags, value: p.tags.join(', ') || '-' })
+      if (m.publisher !== undefined) rows.push({ label: this.$strings.LabelPublisher, value: m.publisher || '-' })
+      if (m.publishedYear !== undefined) rows.push({ label: this.$strings.LabelPublishYear, value: m.publishedYear || '-' })
+      if (m.language !== undefined) rows.push({ label: this.$strings.LabelLanguage, value: m.language || '-' })
+      if (m.isbn !== undefined) rows.push({ label: 'ISBN', value: m.isbn || '-' })
+      if (m.asin !== undefined) rows.push({ label: 'ASIN', value: m.asin || '-' })
+      if (m.explicit !== undefined) rows.push({ label: this.$strings.LabelExplicit, value: m.explicit ? this.$strings.ButtonYes : this.$strings.LabelAssistantNo })
+      if (m.abridged !== undefined) rows.push({ label: this.$strings.LabelAbridged, value: m.abridged ? this.$strings.ButtonYes : this.$strings.LabelAssistantNo })
+      if (m.description !== undefined)
+        rows.push({
+          label: this.$strings.LabelDescription,
+          value: m.description
+            ? m.description
+                .replace(/<[^>]*>/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+            : '-'
+        })
       return rows
     },
     pendingProposals(turn) {
@@ -365,8 +418,22 @@ export default {
           if (p.collectionId) collection = await this.$axios.$post(`/api/collections/${p.collectionId}/batch/add`, { books: p.libraryItemIds })
           else collection = await this.$axios.$post('/api/collections', { libraryId: p.libraryId, name: p.name, books: p.libraryItemIds })
           note = `the collection "${p.name}" (id ${collection.id}) is saved`
+        } else if (p.type === 'collectionUpdate') {
+          if (p.removeIds && p.removeIds.length) await this.$axios.$post(`/api/collections/${p.collectionId}/batch/remove`, { books: p.removeIds })
+          if (p.addIds && p.addIds.length) await this.$axios.$post(`/api/collections/${p.collectionId}/batch/add`, { books: p.addIds })
+          const update = {}
+          if (p.name) update.name = p.name
+          if (p.description !== undefined) update.description = p.description
+          if (p.libraryItemIds) update.books = p.libraryItemIds
+          if (Object.keys(update).length) await this.$axios.$patch(`/api/collections/${p.collectionId}`, update)
+          note = `the collection "${p.name || p.collectionName}" is updated`
+        } else if (p.type === 'cover') {
+          if (p.url) await this.$axios.$post(`/api/items/${p.libraryItemId}/cover`, { url: p.url })
+          else await this.$axios.$patch(`/api/items/${p.libraryItemId}/cover`, { cover: p.coverPath })
+          p.resultItemId = p.libraryItemId
+          note = 'the cover is saved'
         } else if (p.type === 'metadata') {
-          await this.$axios.$patch(`/api/items/${p.libraryItemId}/media`, { metadata: p.metadata })
+          await this.$axios.$patch(`/api/items/${p.libraryItemId}/media`, p.tags ? { metadata: p.metadata, tags: p.tags } : { metadata: p.metadata })
           p.resultItemId = p.libraryItemId
           note = 'the details are saved'
         }
