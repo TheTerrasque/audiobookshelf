@@ -3,6 +3,11 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const libraryItemsBookFilters = require('./queries/libraryItemsBookFilters')
 const BookFinder = require('../finders/BookFinder')
+const os = require('os')
+const Path = require('path')
+const fs = require('../libs/fsExtra')
+const { downloadImageFile } = require('./fileUtils')
+const { resizeImage } = require('./ffmpegHelpers')
 
 /**
  * Fork: AI assistant for organizing the library.
@@ -16,6 +21,9 @@ const BookFinder = require('../finders/BookFinder')
 const MAX_STEPS = 16
 const REQUEST_TIMEOUT_MS = 5 * 60 * 1000
 const MAX_FILES_LISTED = 400
+/** Images shown to a vision model are scaled to this width (JPEG) to keep the token count reasonable */
+const IMAGE_WIDTH = 768
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 class AssistantError extends Error {
   constructor(message, status = 400) {
@@ -303,6 +311,18 @@ const TOOLS = [
     }
   },
   {
+    name: 'view_image',
+    description: 'Look at an image: the current cover of a book (libraryItemId only), an image file in its folder (libraryItemId and imageIno), or an image URL such as a coverUrl from search_online_metadata. Use it to check that a cover matches the book, is not a placeholder, or to compare candidate covers.',
+    parameters: {
+      type: 'object',
+      properties: {
+        libraryItemId: { type: 'string' },
+        imageIno: { type: 'string' },
+        url: { type: 'string' }
+      }
+    }
+  },
+  {
     name: 'propose_collection',
     description: 'Propose creating a collection with the given books, or adding books to an existing collection. The user must approve it.',
     parameters: {
@@ -377,7 +397,48 @@ const TOOLS = [
   }
 ]
 
-const toolDefinitions = TOOLS.map((t) => ({ type: 'function', function: t }))
+/** Tools offered to the model; view_image only when the admin has said the model can see images */
+function toolDefinitions(settings) {
+  return TOOLS.filter((t) => t.name !== 'view_image' || settings?.assistantVision).map((t) => ({ type: 'function', function: t }))
+}
+
+/**
+ * Load an image, scale it down and return it as a JPEG data URL.
+ * URLs go through the same download (with its SSRF filter and image content type check) as cover downloads.
+ *
+ * @param {string} source file path or http(s) URL
+ * @returns {Promise<string>}
+ */
+async function imageDataUrl(source) {
+  const tmpDir = await fs.mkdtemp(Path.join(os.tmpdir(), 'abs-assistant-'))
+  try {
+    let input = source
+    if (/^https?:\/\//i.test(source)) {
+      input = Path.join(tmpDir, 'download')
+      await downloadImageFile(source, input).catch((error) => {
+        throw new AssistantError(`Could not download the image: ${error.message}`)
+      })
+    }
+    const stat = await fs.stat(input).catch(() => null)
+    if (!stat) throw new AssistantError('The image file was not found')
+    if (stat.size > MAX_IMAGE_BYTES) throw new AssistantError('The image is too large')
+    const output = Path.join(tmpDir, 'image.jpg')
+    if (!(await resizeImage(input, output, IMAGE_WIDTH, null))) throw new AssistantError('Could not read the image')
+    const data = await fs.readFile(output)
+    return `data:image/jpeg;base64,${data.toString('base64')}`
+  } finally {
+    await fs.remove(tmpDir).catch(() => {})
+  }
+}
+
+/** Replace images in messages with a short note: they are only sent to the model once, not stored in the browser's history */
+function withoutImages(messages) {
+  return messages.map((m) => {
+    if (!Array.isArray(m.content)) return m
+    const text = m.content.filter((part) => part.type === 'text').map((part) => part.text)
+    return { ...m, content: [...text, '(The image was shown here. Call view_image again to look at it again.)'].join('\n') }
+  })
+}
 
 function stringArray(value, name) {
   if (!Array.isArray(value) || value.some((v) => typeof v !== 'string' || !v)) throw new AssistantError(`${name} must be a list of strings`)
@@ -474,6 +535,22 @@ const toolHandlers = {
         coverUrl: r.cover || undefined
       }))
     }
+  },
+
+  async view_image({ user }, args) {
+    if (typeof args.url === 'string' && args.url.trim()) {
+      const url = args.url.trim()
+      if (!/^https?:\/\/\S+$/i.test(url)) throw new AssistantError('url must be an http(s) URL')
+      return { image: await imageDataUrl(url), label: url }
+    }
+    const libraryItem = await loadItem(user, args.libraryItemId)
+    if (typeof args.imageIno === 'string' && args.imageIno) {
+      const file = libraryItem.libraryFiles.find((lf) => lf.ino === args.imageIno && lf.fileType === 'image')
+      if (!file) throw new AssistantError(`"${args.imageIno}" is not an image file of this book`)
+      return { image: await imageDataUrl(file.metadata.path), label: `${file.metadata.relPath} in "${libraryItem.media.title}"` }
+    }
+    if (!libraryItem.media.coverPath) throw new AssistantError(`"${libraryItem.media.title}" has no cover`)
+    return { image: await imageDataUrl(libraryItem.media.coverPath), label: `the cover of "${libraryItem.media.title}"` }
   },
 
   async propose_split({ user }, args) {
@@ -694,7 +771,7 @@ const toolHandlers = {
 // ---------------------------------------------------------------------------
 // Conversation
 
-function systemPrompt(context, extra) {
+function systemPrompt(context, extra, vision = false) {
   const lines = [
     'You are the library assistant in Audiobookshelf, an audiobook server. You help an admin organize their books.',
     'You can look things up with the search_library, list_items_in_folder, get_item and list_collections tools, and look books up online with search_online_metadata.',
@@ -710,6 +787,7 @@ function systemPrompt(context, extra) {
   if (context.libraryId) where.push(`Current library id: ${context.libraryId}${context.libraryName ? ` (${context.libraryName})` : ''}.`)
   if (context.libraryItemId) where.push(`The user is ${context.itemIsPlaying ? 'listening to' : 'looking at'} the book with id ${context.libraryItemId}${context.libraryItemTitle ? ` ("${context.libraryItemTitle}")` : ''}. "This book" means this one.`)
   if (context.selectedItemIds?.length) where.push(`The user has selected these books: ${context.selectedItemIds.join(', ')}. "These books" means these.`)
+  if (vision) lines.push('You can look at covers and image files with view_image, for example to check that a cover shows the right book before proposing it.')
   if (where.length) lines.push(where.join(' '))
   if (extra) lines.push(extra)
   return lines.join('\n')
@@ -771,11 +849,11 @@ async function chat(user, history, context = {}, onProgress = () => {}) {
 
   const messages = sanitizeHistory(history)
   const startLength = messages.length
-  const system = { role: 'system', content: systemPrompt(cleanContext, settings.assistantInstructions) }
+  const system = { role: 'system', content: systemPrompt(cleanContext, settings.assistantInstructions, !!settings.assistantVision) }
   const proposals = []
 
   for (let step = 0; step < MAX_STEPS; step++) {
-    const message = await callModel(settings, [system, ...messages], toolDefinitions)
+    const message = await callModel(settings, [system, ...messages], toolDefinitions(settings))
     const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls.filter((tc) => tc?.function?.name) : []
     const assistantMessage = { role: 'assistant', content: stripThinking(message.content) || '' }
     if (toolCalls.length) {
@@ -787,9 +865,11 @@ async function chat(user, history, context = {}, onProgress = () => {}) {
     }
     messages.push(assistantMessage)
     if (!toolCalls.length) {
-      return { messages, newMessages: messages.slice(startLength), reply: assistantMessage.content, proposals }
+      return finish(assistantMessage.content)
     }
 
+    // Images can't go in tool results, so they follow as one user message after them
+    const images = []
     for (const tc of assistantMessage.tool_calls) {
       const name = tc.function.name
       let result
@@ -804,7 +884,11 @@ async function chat(user, history, context = {}, onProgress = () => {}) {
         }
         onProgress(name)
         const value = await handler({ user, context: cleanContext }, args || {})
-        if (name.startsWith('propose_')) {
+        if (name === 'view_image') {
+          if (!settings.assistantVision) throw new AssistantError('Image viewing is turned off in the assistant settings')
+          images.push({ type: 'text', text: `Image for tool call ${tc.id}: ${value.label}` }, { type: 'image_url', image_url: { url: value.image } })
+          result = { ok: true, note: 'The image follows in the next message.' }
+        } else if (name.startsWith('propose_')) {
           const proposal = { id: tc.id, ...value }
           proposals.push(proposal)
           result = { ok: true, proposalId: tc.id, note: 'Shown to the user with an Apply button. Nothing has changed yet.' }
@@ -817,11 +901,17 @@ async function chat(user, history, context = {}, onProgress = () => {}) {
       }
       messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(result) })
     }
+    if (images.length) messages.push({ role: 'user', content: images })
   }
 
   const reply = 'I stopped because this took too many steps. Try a smaller request.'
   messages.push({ role: 'assistant', content: reply })
-  return { messages, newMessages: messages.slice(startLength), reply, proposals }
+  return finish(reply)
+
+  function finish(reply) {
+    const clean = withoutImages(messages)
+    return { messages: clean, newMessages: clean.slice(startLength), reply, proposals }
+  }
 }
 
 module.exports = {

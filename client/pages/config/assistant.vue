@@ -18,6 +18,13 @@
             <ui-text-input-with-label v-model="form.assistantApiKey" type="password" :disabled="saving" :label="$strings.LabelApiKey" :placeholder="apiKeySet ? $strings.LabelAssistantApiKeySaved : $strings.LabelOptional" />
           </div>
         </div>
+        <div class="mb-3 px-1">
+          <div class="flex items-center">
+            <ui-toggle-switch v-model="form.assistantVision" :disabled="saving" :label="$strings.LabelAssistantVision" />
+            <p class="pl-4 text-sm">{{ $strings.LabelAssistantVision }}</p>
+          </div>
+          <p class="text-xs text-gray-400 pt-1">{{ $strings.LabelAssistantVisionHelp }}</p>
+        </div>
         <div class="mb-3">
           <ui-textarea-with-label v-model="form.assistantInstructions" :rows="3" :disabled="saving" :label="$strings.LabelAssistantInstructions" />
           <p class="text-xs text-gray-400 px-1 pt-1">{{ $strings.LabelAssistantInstructionsHelp }}</p>
@@ -50,7 +57,8 @@ export default {
         assistantEndpoint: '',
         assistantModel: '',
         assistantApiKey: '',
-        assistantInstructions: ''
+        assistantInstructions: '',
+        assistantVision: false
       },
       models: [],
       saving: false,
@@ -68,12 +76,7 @@ export default {
     },
     hasUpdates() {
       const s = this.serverSettings
-      return (
-        (this.form.assistantEndpoint || '').trim() !== (s.assistantEndpoint || '') ||
-        (this.form.assistantModel || '').trim() !== (s.assistantModel || '') ||
-        (this.form.assistantInstructions || '').trim() !== (s.assistantInstructions || '') ||
-        !!this.form.assistantApiKey
-      )
+      return (this.form.assistantEndpoint || '').trim() !== (s.assistantEndpoint || '') || (this.form.assistantModel || '').trim() !== (s.assistantModel || '') || (this.form.assistantInstructions || '').trim() !== (s.assistantInstructions || '') || !!this.form.assistantVision !== !!s.assistantVision || !!this.form.assistantApiKey
     }
   },
   methods: {
@@ -83,14 +86,16 @@ export default {
         assistantEndpoint: s.assistantEndpoint || '',
         assistantModel: s.assistantModel || '',
         assistantApiKey: '',
-        assistantInstructions: s.assistantInstructions || ''
+        assistantInstructions: s.assistantInstructions || '',
+        assistantVision: !!s.assistantVision
       }
     },
     async save() {
       const payload = {
         assistantEndpoint: this.form.assistantEndpoint.trim() || null,
         assistantModel: this.form.assistantModel.trim() || null,
-        assistantInstructions: this.form.assistantInstructions.trim() || null
+        assistantInstructions: this.form.assistantInstructions.trim() || null,
+        assistantVision: !!this.form.assistantVision
       }
       if (this.form.assistantApiKey) payload.assistantApiKey = this.form.assistantApiKey
       this.saving = true

@@ -30,7 +30,8 @@ const PATCHABLE_SETTINGS_KEYS = new Set([
   'assistantEndpoint',
   'assistantModel',
   'assistantApiKey',
-  'assistantInstructions'
+  'assistantInstructions',
+  'assistantVision'
 ])
 
 class ServerSettings {
@@ -118,6 +119,7 @@ class ServerSettings {
     this.assistantModel = null
     this.assistantApiKey = null
     this.assistantInstructions = null
+    this.assistantVision = false
 
     if (settings) {
       this.construct(settings)
@@ -187,6 +189,7 @@ class ServerSettings {
     this.assistantModel = settings.assistantModel || null
     this.assistantApiKey = settings.assistantApiKey || null
     this.assistantInstructions = settings.assistantInstructions || null
+    this.assistantVision = !!settings.assistantVision
 
     if (!Array.isArray(this.authActiveAuthMethods)) {
       this.authActiveAuthMethods = ['local']
@@ -300,7 +303,8 @@ class ServerSettings {
       assistantEndpoint: this.assistantEndpoint,
       assistantModel: this.assistantModel,
       assistantApiKey: this.assistantApiKey, // Do not return to client
-      assistantInstructions: this.assistantInstructions
+      assistantInstructions: this.assistantInstructions,
+      assistantVision: this.assistantVision
     }
   }
 

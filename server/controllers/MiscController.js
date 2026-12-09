@@ -166,6 +166,9 @@ class MiscController {
       }
       filteredUpdate[key] = filteredUpdate[key]?.trim() || null
     }
+    if (filteredUpdate.assistantVision !== undefined && typeof filteredUpdate.assistantVision !== 'boolean') {
+      return res.status(400).send('assistantVision must be true or false')
+    }
     if (filteredUpdate.assistantEndpoint && !/^https?:\/\/[^\s]+$/i.test(filteredUpdate.assistantEndpoint)) {
       return res.status(400).send('assistantEndpoint must be an http(s) URL')
     }

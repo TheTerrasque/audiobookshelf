@@ -204,4 +204,57 @@ describe('assistant', () => {
       }
     })
   })
+
+  describe('vision', () => {
+    let fetchStub, viewStub, originalSettings
+    const user = { checkCanAccessLibrary: () => true, checkCanAccessLibraryItem: () => true }
+    const reply = (message) => ({ ok: true, json: async () => ({ choices: [{ message }] }) })
+
+    beforeEach(() => {
+      originalSettings = Database.serverSettings
+      fetchStub = sinon.stub(global, 'fetch')
+      viewStub = sinon.stub(assistant.toolHandlers, 'view_image').resolves({ image: 'data:image/jpeg;base64,AAAA', label: 'the cover of "Dune"' })
+    })
+    afterEach(() => {
+      fetchStub.restore()
+      viewStub.restore()
+      Database.serverSettings = originalSettings
+    })
+
+    it('offers view_image only when the model can see images', async () => {
+      for (const assistantVision of [false, true]) {
+        Database.serverSettings = { assistantEndpoint: 'http://llm/v1', assistantModel: 'm', assistantVision }
+        fetchStub.resetHistory()
+        fetchStub.resolves(reply({ role: 'assistant', content: 'Hi.' }))
+        await assistant.chat(user, [{ role: 'user', content: 'hello' }], {})
+        const tools = JSON.parse(fetchStub.firstCall.args[1].body).tools.map((t) => t.function.name)
+        expect(tools.includes('view_image')).to.equal(assistantVision)
+      }
+    })
+
+    it('sends the image to the model once and keeps it out of the returned history', async () => {
+      Database.serverSettings = { assistantEndpoint: 'http://llm/v1', assistantModel: 'm', assistantVision: true }
+      fetchStub.onCall(0).resolves(reply({ role: 'assistant', content: '', tool_calls: [{ id: 't1', type: 'function', function: { name: 'view_image', arguments: '{"libraryItemId":"li1"}' } }] }))
+      fetchStub.onCall(1).resolves(reply({ role: 'assistant', content: 'It is the Dune cover.' }))
+
+      const result = await assistant.chat(user, [{ role: 'user', content: 'check the cover' }], {})
+
+      const sent = JSON.parse(fetchStub.secondCall.args[1].body).messages
+      const imageMessage = sent[sent.length - 1]
+      expect(imageMessage.role).to.equal('user')
+      expect(imageMessage.content[1]).to.deep.equal({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAAA' } })
+      expect(result.reply).to.equal('It is the Dune cover.')
+      expect(JSON.stringify(result.messages)).to.not.include('base64')
+      expect(result.messages.every((m) => typeof m.content === 'string')).to.be.true
+    })
+
+    it('refuses view_image when vision is off', async () => {
+      Database.serverSettings = { assistantEndpoint: 'http://llm/v1', assistantModel: 'm', assistantVision: false }
+      fetchStub.onCall(0).resolves(reply({ role: 'assistant', content: '', tool_calls: [{ id: 't1', type: 'function', function: { name: 'view_image', arguments: '{}' } }] }))
+      fetchStub.onCall(1).resolves(reply({ role: 'assistant', content: 'OK.' }))
+
+      const result = await assistant.chat(user, [{ role: 'user', content: 'check the cover' }], {})
+      expect(JSON.parse(result.newMessages[1].content).error).to.include('turned off')
+    })
+  })
 })

@@ -307,6 +307,8 @@
   "LabelAssistantProposalOrder": "New file order for \"{0}\"",
   "LabelAssistantProposalSplit": "Split \"{0}\" into {1} books",
   "LabelAssistantRemoved": "Removed:",
+  "LabelAssistantVision": "The model can see images",
+  "LabelAssistantVisionHelp": "Turn on for vision models (for example Qwen-VL, Gemma 3, Llama 3.2 Vision, GPT-4o). The assistant can then look at covers and image files to check them. Images are scaled down to 768 pixels wide before they are sent.",
   "LabelAudioBitrate": "Audio Bitrate (e.g. 128k)",
   "LabelAudioChannels": "Audio Channels (1 or 2)",
   "LabelAudioCodec": "Audio Codec",
