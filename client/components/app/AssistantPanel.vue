@@ -30,7 +30,11 @@
           <p v-if="turn.toolsUsed && turn.toolsUsed.length" class="text-xs text-gray-500">{{ $getString('LabelAssistantLookedUp', [turn.toolsUsed.length]) }}</p>
           <div v-if="turn.text" class="whitespace-pre-wrap break-words text-gray-100">{{ turn.text }}</div>
           <div v-for="p in turn.proposals" :key="p.id" class="rounded-lg border border-white/15 bg-primary/40 p-3">
-            <p class="font-semibold mb-1">{{ proposalTitle(p) }}</p>
+            <label v-if="turn.proposals.length > 1 && p.status !== 'applied'" class="flex items-start gap-2 font-semibold mb-1 cursor-pointer">
+              <input v-model="p.selected" type="checkbox" class="mt-1 w-4 h-4 shrink-0 accent-green-600" :disabled="turn.batchApplying" />
+              <span>{{ proposalTitle(p) }}</span>
+            </label>
+            <p v-else class="font-semibold mb-1">{{ proposalTitle(p) }}</p>
             <!-- Long file paths scroll sideways instead of being cut off -->
             <div v-if="p.type !== 'metadata'" class="overflow-x-auto pb-1">
               <!-- split -->
@@ -73,8 +77,22 @@
                 <ui-btn small @click="$set(p, 'status', null)">{{ $strings.ButtonCancel }}</ui-btn>
                 <ui-btn small color="bg-warning" @click="apply(p)">{{ $strings.ButtonMoveFiles }}</ui-btn>
               </template>
-              <ui-btn v-else small color="bg-success" :loading="p.status === 'applying'" :disabled="sending" @click="applyClick(p)">{{ $strings.ButtonApply }}</ui-btn>
+              <ui-btn v-else small color="bg-success" :loading="p.status === 'applying'" :disabled="sending || turn.batchApplying" @click="applyClick(p)">{{ $strings.ButtonApply }}</ui-btn>
             </div>
+          </div>
+          <!-- Several proposals: apply the checked ones in one go -->
+          <div v-if="pendingProposals(turn).length > 1" class="sticky bottom-0 rounded-lg border border-white/15 bg-bg p-3 flex flex-wrap items-center justify-end gap-2">
+            <template v-if="turn.batchConfirm">
+              <span class="text-xs text-warning grow">{{ $strings.MessageAssistantMovesFiles }}</span>
+              <ui-btn small @click="$set(turn, 'batchConfirm', false)">{{ $strings.ButtonCancel }}</ui-btn>
+              <ui-btn small color="bg-warning" @click="applySelected(turn)">{{ $strings.ButtonMoveFiles }}</ui-btn>
+            </template>
+            <template v-else>
+              <button type="button" class="text-xs text-gray-300 hover:text-white underline grow text-left" :disabled="turn.batchApplying" @click="toggleAll(turn)">
+                {{ selectedProposals(turn).length === pendingProposals(turn).length ? $strings.LabelDeselectAll : $strings.LabelSelectAll }}
+              </button>
+              <ui-btn small color="bg-success" :loading="turn.batchApplying" :disabled="sending || !selectedProposals(turn).length" @click="applySelectedClick(turn)">{{ $getString('ButtonAssistantApplySelected', [selectedProposals(turn).length]) }}</ui-btn>
+            </template>
           </div>
         </div>
       </template>
@@ -208,7 +226,9 @@ export default {
           role: 'assistant',
           text: result.reply,
           toolsUsed,
-          proposals: (result.proposals || []).map((p) => ({ ...p, status: null, error: null, expanded: false, resultItemId: null }))
+          batchApplying: false,
+          batchConfirm: false,
+          proposals: (result.proposals || []).map((p) => ({ ...p, status: null, error: null, expanded: false, resultItemId: null, selected: true }))
         })
       } catch (error) {
         console.error('Assistant request failed', error)
@@ -280,6 +300,36 @@ export default {
       if (m.series) rows.push({ label: this.$strings.LabelSeries, value: m.series.map((s) => (s.sequence ? `${s.name} #${s.sequence}` : s.name)).join(', ') || '-' })
       return rows
     },
+    pendingProposals(turn) {
+      return (turn.proposals || []).filter((p) => p.status !== 'applied')
+    },
+    selectedProposals(turn) {
+      return this.pendingProposals(turn).filter((p) => p.selected)
+    },
+    toggleAll(turn) {
+      const select = this.selectedProposals(turn).length !== this.pendingProposals(turn).length
+      this.pendingProposals(turn).forEach((p) => (p.selected = select))
+    },
+    applySelectedClick(turn) {
+      if (this.selectedProposals(turn).some((p) => p.type === 'split' || p.type === 'merge')) {
+        turn.batchConfirm = true
+        return
+      }
+      this.applySelected(turn)
+    },
+    /** Apply the checked proposals one after another, in the order the assistant gave them. A failed one doesn't stop the rest. */
+    async applySelected(turn) {
+      turn.batchConfirm = false
+      turn.batchApplying = true
+      const selected = this.selectedProposals(turn)
+      let applied = 0
+      for (const p of selected) {
+        if (await this.apply(p, true)) applied++
+      }
+      turn.batchApplying = false
+      if (applied === selected.length) this.$toast.success(this.$getString('ToastAssistantAppliedCount', [applied]))
+      else this.$toast.error(this.$getString('ToastAssistantAppliedSome', [applied, selected.length]))
+    },
     applyClick(p) {
       if (p.type === 'split' || p.type === 'merge') {
         this.$set(p, 'status', 'confirm')
@@ -287,7 +337,8 @@ export default {
       }
       this.apply(p)
     },
-    async apply(p) {
+    /** @returns {Promise<boolean>} whether it was applied */
+    async apply(p, quiet = false) {
       p.status = 'applying'
       p.error = null
       try {
@@ -318,12 +369,14 @@ export default {
         // Merged or split books may no longer exist; don't keep them selected
         if (p.type === 'merge' || p.type === 'split') this.$store.commit('globals/resetSelectedMediaItems')
         this.notes.push(`[The user applied proposal ${p.id} (${p.type}): ${note}.]`)
-        this.$toast.success(this.$strings.ToastAssistantApplied)
+        if (!quiet) this.$toast.success(this.$strings.ToastAssistantApplied)
+        return true
       } catch (error) {
         console.error('Failed to apply proposal', error)
         p.status = null
         p.error = this.errorText(error)
         this.notes.push(`[The user tried to apply proposal ${p.id} (${p.type}) but it failed: ${p.error}]`)
+        return false
       }
     }
   },
