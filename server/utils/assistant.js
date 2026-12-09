@@ -1,3 +1,4 @@
+/* global fetch, AbortSignal */
 const Logger = require('../Logger')
 const Database = require('../Database')
 const libraryItemsBookFilters = require('./queries/libraryItemsBookFilters')
