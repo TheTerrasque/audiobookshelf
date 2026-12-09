@@ -278,6 +278,66 @@ async function visibleBooks(user, visible) {
     })
 }
 
+const FILTER_NAMES = {
+  genres: 'genre',
+  tags: 'tag',
+  narrators: 'narrator',
+  publishers: 'publisher',
+  languages: 'language',
+  publishedDecades: 'published in the decade',
+  tracks: 'number of audio files',
+  ebooks: 'ebook',
+  missing: 'missing',
+  progress: 'progress',
+  explicit: 'explicit',
+  abridged: 'abridged',
+  recent: 'recent',
+  issues: 'has issues',
+  'feed-open': 'has an open RSS feed',
+  'share-open': 'has an open share'
+}
+
+/**
+ * Describe the library bookshelf the user has open: filter, sort and how many books it shows.
+ *
+ * @param {{filterBy?:string, orderBy?:string, orderDesc?:boolean, collapseSeries?:boolean, total?:number}} view
+ * @returns {Promise<string|null>}
+ */
+async function describeBookshelf(view) {
+  if (!view || typeof view !== 'object') return null
+  const parts = []
+  const filterBy = typeof view.filterBy === 'string' ? view.filterBy.slice(0, 500) : 'all'
+  if (filterBy && filterBy !== 'all') {
+    const [group, ...rest] = filterBy.split('.')
+    let value = rest.join('.')
+    try {
+      value = value ? Buffer.from(decodeURIComponent(value), 'base64').toString() : ''
+    } catch {
+      value = ''
+    }
+    let text
+    if (group === 'series' && value === 'no-series') text = 'books not in a series'
+    else if (group === 'series' && value) {
+      const series = await Database.seriesModel.findByPk(value).catch(() => null)
+      text = series ? `series "${series.name}" (series id ${series.id})` : 'a series'
+    } else if (group === 'authors' && value) {
+      const author = await Database.authorModel.findByPk(value).catch(() => null)
+      text = author ? `author "${author.name}" (author id ${author.id})` : 'an author'
+    } else if (FILTER_NAMES[group]) {
+      text = value ? `${FILTER_NAMES[group]} "${value.slice(0, 200)}"` : FILTER_NAMES[group]
+    } else {
+      text = `${String(group).slice(0, 50)}${value ? ` "${value.slice(0, 200)}"` : ''}`
+    }
+    parts.push(`filtered by ${text}`)
+  } else {
+    parts.push('not filtered')
+  }
+  if (typeof view.orderBy === 'string' && view.orderBy) parts.push(`sorted by ${view.orderBy.replace(/^media\.metadata\./, '').replace(/^media\./, '').slice(0, 80)}${view.orderDesc ? ' (descending)' : ''}`)
+  if (view.collapseSeries) parts.push('with series collapsed into one card each')
+  const total = Number.isInteger(view.total) && view.total >= 0 ? view.total : null
+  return `The user has the library bookshelf open, ${parts.join(', ')}${total !== null ? `, showing ${total} ${view.collapseSeries ? 'card(s)' : 'book(s)'} in all` : ''}.`
+}
+
 async function getLibrary(user, libraryId) {
   const library = libraryId ? await Database.libraryModel.findByPk(libraryId) : null
   if (!library || !user.checkCanAccessLibrary(library.id)) throw new AssistantError(`No library with id "${libraryId}"`)
@@ -907,9 +967,11 @@ function systemPrompt(context, extra, vision = false) {
     const intro = `The user has the ${type} page "${name}" open, showing ${books.length + more} book(s)`
     const meaning = context.selectedItemIds?.length ? '' : ' "These books" means these.'
     where.push(books.length ? `${intro}: ${list}${more ? `; and ${more} more` : ''}.${meaning}` : `${intro}.`)
-  } else if (context.visibleBooks?.length) {
+  }
+  if (context.bookshelf) where.push(context.bookshelf)
+  if (!context.page && context.visibleBooks?.length) {
     const list = context.visibleBooks.map((b) => `${b.id}: "${b.title}"${b.series ? ` (${b.series})` : ''}, folder "${b.path}"${b.shownAs ? `, ${b.shownAs}` : ''}`).join('; ')
-    const meaning = context.selectedItemIds?.length ? '' : ' "These books" or "the books here" means these; more may be off screen, so use the tools when the user means a whole list or library.'
+    const meaning = context.selectedItemIds?.length ? '' : ' "These books" or "the books here" means these; more may be off screen, so when the user means the whole (filtered) list, use the tools to find the rest, for example search_library by series or author.'
     where.push(`These ${context.visibleBooks.length} book(s) are on the user's screen, top to bottom: ${list}.${meaning}`)
   }
   if (vision) lines.push('You can look at covers and image files with view_image, for example to check that a cover shows the right book before proposing it.')
@@ -945,7 +1007,7 @@ function sanitizeHistory(messages) {
  *
  * @param {import('../models/User')} user
  * @param {Object[]} history messages without the system prompt; the last one is the user's
- * @param {Object} context {libraryId, libraryItemId, itemIsPlaying, selectedItemIds, page: {type, id}, visibleItems: [{id, seriesName?}]}
+ * @param {Object} context {libraryId, libraryItemId, itemIsPlaying, selectedItemIds, page: {type, id}, visibleItems: [{id, seriesName?}], bookshelf: {filterBy, orderBy, orderDesc, collapseSeries, total}}
  * @param {(toolName:string) => void} [onProgress] called before each tool runs
  * @returns {Promise<{messages:Object[], reply:string, proposals:Object[]}>}
  */
@@ -964,6 +1026,7 @@ async function chat(user, history, context = {}, onProgress = () => {}) {
     return null
   })
   if (!cleanContext.page) {
+    cleanContext.bookshelf = await describeBookshelf(context.bookshelf).catch(() => null)
     cleanContext.visibleBooks = await visibleBooks(user, context.visibleItems).catch((error) => {
       Logger.warn(`[assistant] Could not read the books on screen`, error)
       return []
@@ -1051,6 +1114,7 @@ async function chat(user, history, context = {}, onProgress = () => {}) {
 
 module.exports = {
   pageBooks,
+  describeBookshelf,
   visibleBooks,
   AssistantError,
   isConfigured,

@@ -156,6 +156,7 @@ export default {
   data() {
     return {
       isOpen: false,
+      bookshelfTotal: null,
       input: '',
       history: [],
       turns: [],
@@ -195,6 +196,18 @@ export default {
       if (name === 'playlist-id') return { type: 'playlist', id }
       return null
     },
+    bookshelfView() {
+      // The library bookshelf: its filter, sort and total, so "these books" can mean the whole filtered list
+      if ((this.$route.name || '') !== 'library-library-bookshelf-id' || this.$route.params.id) return null
+      const setting = (key) => this.$store.getters['user/getUserSetting'](key)
+      return {
+        filterBy: setting('filterBy') || 'all',
+        orderBy: setting('orderBy') || null,
+        orderDesc: !!setting('orderDesc'),
+        collapseSeries: !!setting('collapseSeries'),
+        total: typeof this.bookshelfTotal === 'number' ? this.bookshelfTotal : null
+      }
+    },
     selectedItemIds() {
       return (this.$store.state.globals.selectedMediaItems || []).map((i) => i.id)
     },
@@ -214,6 +227,9 @@ export default {
     }
   },
   methods: {
+    setBookshelfTotal(total) {
+      this.bookshelfTotal = total
+    },
     open() {
       this.isOpen = true
       this.$nextTick(() => this.$refs.input?.focus())
@@ -264,7 +280,8 @@ export default {
             itemIsPlaying: !this.currentItemId && !!this.playingItemId,
             selectedItemIds: this.selectedItemIds,
             page: this.currentItemId ? null : this.contextPage,
-            visibleItems: this.currentItemId || this.contextPage ? [] : visibleItems()
+            visibleItems: this.currentItemId || this.contextPage ? [] : visibleItems(),
+            bookshelf: this.currentItemId ? null : this.bookshelfView
           }
         })
         const result = await this.waitForJob(jobId)
@@ -483,9 +500,11 @@ export default {
   },
   mounted() {
     this.$eventBus.$on('toggle-assistant', this.toggle)
+    this.$eventBus.$on('bookshelf-total-entities', this.setBookshelfTotal)
   },
   beforeDestroy() {
     this.$eventBus.$off('toggle-assistant', this.toggle)
+    this.$eventBus.$off('bookshelf-total-entities', this.setBookshelfTotal)
   }
 }
 </script>

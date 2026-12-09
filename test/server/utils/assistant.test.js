@@ -50,6 +50,20 @@ describe('assistant', () => {
   })
 
   describe('systemPrompt', () => {
+    it('describes the bookshelf filter, sort and total', async () => {
+      const enc = (v) => Buffer.from(v).toString('base64')
+      const stub = sinon.stub(Database, 'seriesModel').get(() => ({ findByPk: async (id) => (id === 's1' ? { id: 's1', name: 'Planetfall' } : null) }))
+      try {
+        const text = await assistant.describeBookshelf({ filterBy: `series.${enc('s1')}`, orderBy: 'media.metadata.title', orderDesc: true, total: 4 })
+        expect(text).to.equal('The user has the library bookshelf open, filtered by series "Planetfall" (series id s1), sorted by title (descending), showing 4 book(s) in all.')
+      } finally {
+        stub.restore()
+      }
+      expect(await assistant.describeBookshelf({ filterBy: `genres.${enc('Sci-Fi')}` })).to.include('filtered by genre "Sci-Fi"')
+      expect(await assistant.describeBookshelf({ filterBy: 'all', total: 7 })).to.include('not filtered, showing 7 book(s)')
+      expect(await assistant.describeBookshelf(null)).to.be.null
+    })
+
     it('lists the books on screen when no page list is given', () => {
       const visibleBooks = [{ id: 'li1', title: 'Planetfall', series: 'Planetfall #1', path: 'Emma Newman/Planetfall' }]
       const prompt = assistant.systemPrompt({ visibleBooks }, '')
