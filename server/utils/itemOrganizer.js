@@ -2,6 +2,9 @@
  * Fork: merge several book library items into one, or split one into several,
  * by moving the files on disk and rescanning.
  *
+ * move:  the item's folder (or single file) to another folder of the same library folder,
+ *          for example "Author/Series/Title".
+ *
  * Layouts produced:
  *   split: <item folder>/<part title>/<files>           (one subfolder per part)
  *   merge: <target>/Disc 1/<files of item 1>, <target>/Disc 2/..., the first item's
@@ -577,13 +580,184 @@ async function mergeLibraryItems(libraryItems, options = {}) {
   }
 }
 
+/**
+ * Clean a folder path relative to the library folder: forward slashes, each part a valid
+ * folder name, no "." or "..", no empty parts.
+ *
+ * @param {string} relPath
+ * @returns {string}
+ */
+function cleanRelPath(relPath) {
+  if (typeof relPath !== 'string' || !relPath.trim()) throw new OrganizeError('Give the new folder path')
+  const parts = relPath
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (!parts.length) throw new OrganizeError('Give the new folder path')
+  if (parts.length > 10) throw new OrganizeError('The folder path is too deep')
+  return parts
+    .map((part) => {
+      if (part === '.' || part === '..') throw new OrganizeError('The folder path cannot contain "." or ".."')
+      const clean = sanitizeFilename(part)
+      if (!clean || !clean.trim() || clean === '.' || clean === '..') throw new OrganizeError(`"${part}" is not a valid folder name`)
+      return clean.trim()
+    })
+    .join('/')
+}
+
+/**
+ * Work out and check a move without changing anything.
+ *
+ * @param {import('../models/LibraryItem')} libraryItem expanded
+ * @param {string} newRelPath folder path relative to the library folder, e.g. "Author/Series/Title"
+ * @returns {Promise<{from:string, target:string, relPath:string, oldRelPath:string, folderPath:string, folderId:string, unchanged:boolean}>}
+ */
+async function planMove(libraryItem, newRelPath) {
+  if (!libraryItem.isBook) throw new OrganizeError('Only books can be moved')
+  if (libraryItem.isMissing) throw new OrganizeError(`"${libraryItem.media.title}" is missing`)
+  const relPath = cleanRelPath(newRelPath)
+  const { folder } = await getLibraryWithFolder(libraryItem.libraryId, libraryItem.libraryFolderId)
+  const folderPath = filePathToPOSIX(folder.path).replace(/\/+$/, '')
+  const from = filePathToPOSIX(libraryItem.path)
+  const itemDir = libraryItem.isFile ? Path.posix.dirname(from) : from
+  const target = Path.posix.join(folderPath, relPath)
+  const oldRelPath = filePathToPOSIX(libraryItem.relPath)
+  const result = { from, target, relPath, oldRelPath, folderPath, folderId: folder.id, unchanged: false }
+
+  if (!libraryItem.isFile && target === from) return { ...result, unchanged: true }
+  if (!isSameOrSubPath(folderPath, target) || target === folderPath) throw new OrganizeError('Invalid target folder')
+  if (!libraryItem.isFile && isSameOrSubPath(from, target)) throw new OrganizeError('A book cannot be moved into its own folder')
+  if (await fs.pathExists(target)) throw new OrganizeError(`Folder "${relPath}" already exists`, 409)
+
+  // The new folder must not sit inside another book's folder (the scanner would see one book)
+  let dir = Path.posix.dirname(target)
+  while (dir.length > folderPath.length) {
+    if (dir !== itemDir) {
+      const owner = await Database.libraryItemModel.findOne({ where: { libraryId: libraryItem.libraryId, path: dir, isFile: false } })
+      if (owner && owner.id !== libraryItem.id) throw new OrganizeError(`"${Path.posix.relative(folderPath, dir)}" is the folder of another book`, 409)
+    }
+    dir = Path.posix.dirname(dir)
+  }
+  // A folder book's subfolders belong to it; another book's files directly in a parent folder are fine
+  return result
+}
+
+/**
+ * After a rescan of moved files: put back the audio order, exclusions, chapters and ebook order
+ * that were set before, when the files are still the same (matched by ino, which a move keeps).
+ *
+ * @param {import('../models/LibraryItem')} libraryItem expanded, after the rescan
+ * @param {{audio: Map<string, {index:number, exclude:boolean, manuallyVerified:boolean}>, ebookInos: string[], chapters: Object[]}} before
+ */
+async function restoreFileState(libraryItem, before) {
+  const media = libraryItem.media
+  const audioFiles = [...(media.audioFiles || [])]
+  const sameAudio = audioFiles.length === before.audio.size && audioFiles.every((af) => before.audio.has(af.ino))
+  if (sameAudio && audioFiles.length) {
+    for (const af of audioFiles) Object.assign(af, before.audio.get(af.ino))
+    audioFiles.sort((a, b) => (a.exclude ? 1e9 : a.index) - (b.exclude ? 1e9 : b.index))
+    media.audioFiles = audioFiles
+    media.changed('audioFiles', true)
+    media.duration = audioFiles.filter((af) => !af.exclude).reduce((sum, af) => sum + (isNaN(af.duration) ? 0 : af.duration), 0)
+    if (before.chapters.length) {
+      media.chapters = before.chapters
+      media.changed('chapters', true)
+    }
+    await media.save()
+  } else if (audioFiles.length) {
+    Logger.warn(`[itemOrganizer] Files of "${media.title}" changed during the move; keeping the scanner's track order`)
+  }
+
+  const ebooks = libraryItem.libraryFiles.filter((lf) => lf.fileType === 'ebook')
+  if (ebooks.length > 1 && ebooks.every((lf) => before.ebookInos.includes(lf.ino))) {
+    ebooks.sort((a, b) => before.ebookInos.indexOf(a.ino) - before.ebookInos.indexOf(b.ino))
+    libraryItem.libraryFiles = [...ebooks, ...libraryItem.libraryFiles.filter((lf) => lf.fileType !== 'ebook')]
+    libraryItem.changed('libraryFiles', true)
+    await libraryItem.save()
+  }
+}
+
+/**
+ * Move a book's folder (or single-file book) to a new folder in the same library folder and rescan it.
+ * The library item keeps its id, progress, collections, playlists and versions.
+ *
+ * @this {import('../routers/ApiRouter')}
+ * @param {import('../models/LibraryItem')} libraryItem expanded
+ * @param {string} newRelPath
+ * @returns {Promise<{libraryItemId:string, relPath:string, logFile:string|null}>}
+ */
+async function moveLibraryItem(libraryItem, newRelPath) {
+  const plan = await planMove(libraryItem, newRelPath)
+  if (plan.unchanged) return { libraryItemId: libraryItem.id, relPath: plan.relPath, logFile: null }
+
+  // A single-file book becomes a folder book holding that file
+  const moves = libraryItem.isFile ? [{ from: plan.from, to: Path.posix.join(plan.target, Path.posix.basename(plan.from)) }] : [{ from: plan.from, to: plan.target }]
+  const oldDir = libraryItem.isFile ? Path.posix.dirname(plan.from) : plan.from
+
+  // The rescan sees the moved files as new; keep what was set by hand (order, exclusions, chapters)
+  const before = {
+    audio: new Map((libraryItem.media.audioFiles || []).map((af) => [af.ino, { index: af.index, exclude: !!af.exclude, manuallyVerified: !!af.manuallyVerified }])),
+    ebookInos: libraryItem.libraryFiles.filter((lf) => lf.fileType === 'ebook').map((lf) => lf.ino),
+    chapters: JSON.parse(JSON.stringify(libraryItem.media.chapters || []))
+  }
+
+  if (busy) throw new OrganizeError('Another merge, split or move is in progress', 409)
+  busy = true
+  const ignored = [oldDir, plan.target]
+  ignored.forEach((d) => Watcher.addIgnoreDir(d))
+  try {
+    await executeMoves(moves)
+
+    // Remove folders left empty by the move, up to (not including) the library folder
+    let parent = libraryItem.isFile ? oldDir : Path.posix.dirname(plan.from)
+    while (parent.length > plan.folderPath.length && isSameOrSubPath(plan.folderPath, parent)) {
+      await removeEmptyDirs(parent, true)
+      if (await fs.pathExists(parent)) break
+      parent = Path.posix.dirname(parent)
+    }
+
+    const logFile = await writeLog('move', { libraryItemId: libraryItem.id, title: libraryItem.media.title, from: plan.oldRelPath, to: plan.relPath, moves })
+    Logger.info(`[itemOrganizer] Moved "${libraryItem.media.title}" from "${plan.oldRelPath}" to "${plan.relPath}"`)
+
+    // A cover stored in the book folder moved with it
+    const coverPath = libraryItem.media.coverPath ? filePathToPOSIX(libraryItem.media.coverPath) : null
+    if (coverPath) {
+      // (a single-file book's cover beside it in a shared folder stays where it is)
+      const newCover = !libraryItem.isFile && isSameOrSubPath(plan.from, coverPath) ? plan.target + coverPath.slice(plan.from.length) : null
+      if (newCover) {
+        libraryItem.media.coverPath = newCover
+        await libraryItem.media.save()
+      }
+    }
+
+    await LibraryItemScanner.scanLibraryItem(libraryItem.id, { path: plan.target, relPath: plan.relPath, libraryFolderId: plan.folderId, isFile: false })
+    const updated = await Database.libraryItemModel.getExpandedById(libraryItem.id)
+    if (updated) {
+      await restoreFileState(updated, before)
+      updated.changed('updatedAt', true)
+      await updated.save()
+      SocketAuthority.libraryItemEmitter('item_updated', updated)
+    }
+    await Database.resetLibraryIssuesFilterData(libraryItem.libraryId)
+    return { libraryItemId: libraryItem.id, relPath: plan.relPath, logFile }
+  } finally {
+    ignored.forEach((d) => Watcher.removeIgnoreDir(d))
+    busy = false
+  }
+}
+
 module.exports = {
   OrganizeError,
   splitLibraryItem,
   mergeLibraryItems,
+  moveLibraryItem,
+  planMove,
+  cleanRelPath,
   // exported for tests
   commonDir,
   planFileName,
   folderNameFromTitle,
-  finalizeBook
+  finalizeBook,
+  restoreFileState
 }

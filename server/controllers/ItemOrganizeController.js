@@ -4,7 +4,7 @@ const Database = require('../Database')
 const itemOrganizer = require('../utils/itemOrganizer')
 
 /**
- * Fork: merge and split book library items by moving their files.
+ * Fork: merge, split and move book library items by moving their files.
  */
 class ItemOrganizeController {
   constructor() {}
@@ -68,6 +68,28 @@ class ItemOrganizeController {
 
     try {
       const result = await itemOrganizer.mergeLibraryItems.call(this, ordered, { title })
+      res.json(result)
+    } catch (error) {
+      ItemOrganizeController.sendError(res, error)
+    }
+  }
+
+  /**
+   * POST: /api/items/:id/move
+   * Body: { relPath: string } new folder, relative to the book's library folder, e.g. "Author/Series/Title"
+   * Moves the book's folder (or single file, which then gets a folder of its own) and rescans it.
+   *
+   * @this {import('../routers/ApiRouter')}
+   * @param {import('./LibraryItemController').LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async move(req, res) {
+    if (!req.user.isAdminOrUp) {
+      Logger.warn(`[ItemOrganizeController] Non-admin user "${req.user.username}" attempted to move an item`)
+      return res.sendStatus(403)
+    }
+    try {
+      const result = await itemOrganizer.moveLibraryItem.call(this, req.libraryItem, req.body?.relPath)
       res.json(result)
     } catch (error) {
       ItemOrganizeController.sendError(res, error)

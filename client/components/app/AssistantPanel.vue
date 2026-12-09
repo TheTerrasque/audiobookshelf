@@ -36,7 +36,7 @@
             </label>
             <p v-else class="font-semibold mb-1">{{ proposalTitle(p) }}</p>
             <!-- Long file paths scroll sideways instead of being cut off -->
-            <div v-if="['split', 'merge', 'collection', 'fileOrder', 'collectionUpdate'].includes(p.type)" class="overflow-x-auto pb-1">
+            <div v-if="['split', 'merge', 'collection', 'fileOrder', 'collectionUpdate', 'move'].includes(p.type)" class="overflow-x-auto pb-1">
               <!-- split -->
               <ol v-if="p.type === 'split'" class="list-decimal pl-5 space-y-0.5 text-gray-200 w-max min-w-full">
                 <li v-for="(part, j) in p.parts" :key="j" class="whitespace-nowrap">
@@ -63,6 +63,12 @@
                 <p class="text-xs text-gray-400 mt-1">{{ $strings.LabelAssistantExcluded }}</p>
                 <span v-for="f in p.excludedFiles" :key="'x' + f" class="block text-xs text-warning whitespace-nowrap pl-5">{{ f }}</span>
               </template>
+              <!-- move -->
+              <div v-if="p.type === 'move'" class="w-max min-w-full text-xs">
+                <p class="whitespace-nowrap text-gray-400">{{ p.fromPath }}</p>
+                <p class="whitespace-nowrap text-gray-200"><span class="material-symbols text-sm align-middle">arrow_downward</span></p>
+                <p class="whitespace-nowrap text-gray-100">{{ p.toPath }}</p>
+              </div>
               <!-- collection change -->
               <template v-if="p.type === 'collectionUpdate'">
                 <p v-if="p.name" class="text-gray-200">
@@ -316,6 +322,8 @@ export default {
           return this.$getString('LabelAssistantProposalMetadata', [p.itemTitle])
         case 'collectionUpdate':
           return this.$getString('LabelAssistantProposalCollectionUpdate', [p.collectionName])
+        case 'move':
+          return this.$getString('LabelAssistantProposalMove', [p.itemTitle])
         case 'cover':
           return this.$getString('LabelAssistantProposalCover', [p.itemTitle])
       }
@@ -368,7 +376,7 @@ export default {
       this.pendingProposals(turn).forEach((p) => (p.selected = select))
     },
     applySelectedClick(turn) {
-      if (this.selectedProposals(turn).some((p) => p.type === 'split' || p.type === 'merge')) {
+      if (this.selectedProposals(turn).some((p) => ['split', 'merge', 'move'].includes(p.type))) {
         turn.batchConfirm = true
         return
       }
@@ -388,7 +396,7 @@ export default {
       else this.$toast.error(this.$getString('ToastAssistantAppliedSome', [applied, selected.length]))
     },
     applyClick(p) {
-      if (p.type === 'split' || p.type === 'merge') {
+      if (['split', 'merge', 'move'].includes(p.type)) {
         this.$set(p, 'status', 'confirm')
         return
       }
@@ -418,6 +426,10 @@ export default {
           if (p.collectionId) collection = await this.$axios.$post(`/api/collections/${p.collectionId}/batch/add`, { books: p.libraryItemIds })
           else collection = await this.$axios.$post('/api/collections', { libraryId: p.libraryId, name: p.name, books: p.libraryItemIds })
           note = `the collection "${p.name}" (id ${collection.id}) is saved`
+        } else if (p.type === 'move') {
+          const result = await this.$axios.$post(`/api/items/${p.libraryItemId}/move`, { relPath: p.toPath }, { timeout: 0 })
+          p.resultItemId = p.libraryItemId
+          note = `move done, the book is now in "${result.relPath}"`
         } else if (p.type === 'collectionUpdate') {
           if (p.removeIds && p.removeIds.length) await this.$axios.$post(`/api/collections/${p.collectionId}/batch/remove`, { books: p.removeIds })
           if (p.addIds && p.addIds.length) await this.$axios.$post(`/api/collections/${p.collectionId}/batch/add`, { books: p.addIds })

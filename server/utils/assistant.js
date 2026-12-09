@@ -8,6 +8,7 @@ const Path = require('path')
 const fs = require('../libs/fsExtra')
 const { downloadImageFile } = require('./fileUtils')
 const { resizeImage } = require('./ffmpegHelpers')
+const itemOrganizer = require('./itemOrganizer')
 
 /**
  * Fork: AI assistant for organizing the library.
@@ -347,6 +348,18 @@ const TOOLS = [
         libraryItemIds: { type: 'array', items: { type: 'string' }, description: 'All books the collection should hold, in order' }
       },
       required: ['collectionId']
+    }
+  },
+  {
+    name: 'propose_move',
+    description: 'Propose moving one book to another folder in the same library folder, for example "Author/Series/01 - Title". The whole book folder moves (a single-file book gets a folder of its own). The new folder must not exist yet. Folders left empty are removed. The book keeps its progress, collections and details. The user must approve it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        libraryItemId: { type: 'string' },
+        newPath: { type: 'string', description: 'New folder path relative to the library folder, with / between folders' }
+      },
+      required: ['libraryItemId', 'newPath']
     }
   },
   {
@@ -715,6 +728,26 @@ const toolHandlers = {
     return change
   },
 
+  async propose_move({ user }, args) {
+    const libraryItem = await loadItem(user, args.libraryItemId)
+    let plan
+    try {
+      plan = await itemOrganizer.planMove(libraryItem, args.newPath)
+    } catch (error) {
+      if (error instanceof itemOrganizer.OrganizeError) throw new AssistantError(error.message)
+      throw error
+    }
+    if (plan.unchanged) throw new AssistantError('The book is already in that folder')
+    return {
+      type: 'move',
+      libraryItemId: libraryItem.id,
+      itemTitle: libraryItem.media.title,
+      fromPath: plan.oldRelPath,
+      toPath: plan.relPath,
+      isFile: libraryItem.isFile || undefined
+    }
+  },
+
   async propose_cover({ user }, args) {
     const libraryItem = await loadItem(user, args.libraryItemId)
     if (!libraryItem.isBook) throw new AssistantError('Only books are supported')
@@ -778,7 +811,7 @@ function systemPrompt(context, extra, vision = false) {
     'You cannot change anything yourself. To change something, call a propose_* tool. Each proposal is shown to the user with an Apply button, and nothing happens until they press it. After proposing, tell the user briefly what you proposed.',
     'How the library works: each book is one folder on disk. Subfolders named "Disc 1", "CD 2" and so on belong to their parent book. A book can also be a single audio file. Files are identified by their ino.',
     'Merging moves the files of several books into Disc subfolders of one folder. Splitting moves groups of files into a new subfolder per book. Use the file order tool when only the playback order is wrong.',
-    'You can propose: splitting and merging books, file order (and leaving audio files out of playback), collections (new, add to, or change one), covers, and book details (title, subtitle, authors, narrators, series, genres, tags, description, publisher, year, language, ISBN, ASIN, explicit, abridged). You cannot delete books, files or collections, rename folders, edit chapters, or change playlists and listening progress; say so if asked.',
+    'You can propose: splitting, merging and moving books, file order (and leaving audio files out of playback), collections (new, add to, or change one), covers, and book details (title, subtitle, authors, narrators, series, genres, tags, description, publisher, year, language, ISBN, ASIN, explicit, abridged). You can also move a book to another folder (propose_move), for example to tidy the library into Author/Series/Title folders; propose one move per book, and check the current paths with list_items_in_folder first. You cannot delete books, files or collections, edit chapters, or change playlists and listening progress; say so if asked.',
     'When you fill in details from an online search, only propose values that clearly belong to the same book, and keep good existing values.',
     'Use only ids and inos you got from a tool; never invent them. Call get_item before proposing a split or a file order, and use file names, track tags, album tags and durations to work out the right grouping and order.',
     'If a request is ambiguous, ask a short question instead of guessing. Keep answers short. Plain text, no tables.'

@@ -304,6 +304,7 @@
   "LabelAssistantProposalCover": "New cover for \"{0}\"",
   "LabelAssistantProposalMerge": "Merge {0} books into \"{1}\"",
   "LabelAssistantProposalMetadata": "Change details of \"{0}\"",
+  "LabelAssistantProposalMove": "Move \"{0}\"",
   "LabelAssistantProposalOrder": "New file order for \"{0}\"",
   "LabelAssistantProposalSplit": "Split \"{0}\" into {1} books",
   "LabelAssistantRemoved": "Removed:",
