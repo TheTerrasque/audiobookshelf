@@ -199,7 +199,7 @@ const TOOLS = [
   },
   {
     name: 'get_item',
-    description: 'Get a book with all its files: each audio file has an ino (file id), current track order, path, duration and tags. Call this before proposing a split or a new file order.',
+    description: 'Get a book with all its files: each audio file has an ino (file id), current track order, path, duration and tags; ebook files are listed in their current reading order with ino and path. Call this before proposing a split or a new file order.',
     parameters: {
       type: 'object',
       properties: { libraryItemId: { type: 'string' } },
@@ -251,7 +251,7 @@ const TOOLS = [
   },
   {
     name: 'propose_file_order',
-    description: 'Propose a new playback order for the audio files of one book. List every audio file ino that is not excluded, in the new order. Files are not moved. The user must approve it.',
+    description: 'Propose a new order for the files of one book: either its audio files (playback order) or its ebook files (reading order, for books with several ebook files such as comic volumes). Give only audio inos or only ebook inos, and list every one of that kind (for audio, every file that is not excluded), in the new order. Files are not moved. The user must approve it.',
     parameters: {
       type: 'object',
       properties: {
@@ -425,14 +425,28 @@ const toolHandlers = {
     const audioFiles = libraryItem.media.audioFiles || []
     const included = audioFiles.filter((af) => !af.exclude)
     if (new Set(orderedInos).size !== orderedInos.length) throw new AssistantError('orderedInos has duplicates')
+    const ebookFiles = libraryItem.libraryFiles.filter((lf) => lf.fileType === 'ebook')
+    if (orderedInos.length && orderedInos.every((ino) => ebookFiles.some((lf) => lf.ino === ino))) {
+      const missingEbooks = ebookFiles.filter((lf) => !orderedInos.includes(lf.ino))
+      if (missingEbooks.length) throw new AssistantError(`Every ebook file must be listed. Missing: ${missingEbooks.map((lf) => lf.ino).join(', ')}`)
+      return {
+        type: 'fileOrder',
+        fileKind: 'ebook',
+        libraryItemId: libraryItem.id,
+        itemTitle: libraryItem.media.title,
+        orderedFileData: orderedInos.map((ino) => ({ ino })),
+        files: orderedInos.map((ino) => ebookFiles.find((lf) => lf.ino === ino).metadata?.relPath || ino)
+      }
+    }
     const unknown = orderedInos.filter((ino) => !included.some((af) => af.ino === ino))
-    if (unknown.length) throw new AssistantError(`These inos are not included audio files of this book: ${unknown.join(', ')}`)
+    if (unknown.length) throw new AssistantError(`These inos are not included audio files of this book: ${unknown.join(', ')}. To order ebook files, give only ebook inos.`)
     const missing = included.filter((af) => !orderedInos.includes(af.ino))
     if (missing.length) throw new AssistantError(`Every included audio file must be listed. Missing: ${missing.map((af) => af.ino).join(', ')}`)
     const excluded = audioFiles.filter((af) => af.exclude)
     const fileName = (ino) => audioFiles.find((af) => af.ino === ino)?.metadata?.relPath || ino
     return {
       type: 'fileOrder',
+      fileKind: 'audio',
       libraryItemId: libraryItem.id,
       itemTitle: libraryItem.media.title,
       orderedFileData: [...orderedInos.map((ino) => ({ ino, exclude: false })), ...excluded.map((af) => ({ ino: af.ino, exclude: true }))],

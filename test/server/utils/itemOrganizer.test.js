@@ -50,4 +50,25 @@ describe('itemOrganizer', () => {
       expect(itemOrganizer.folderNameFromTitle('..', 'Part 2')).to.equal('Part 2')
     })
   })
+
+  describe('finalizeBook', () => {
+    const fakeItem = (libraryFiles) => {
+      const media = { title: 'Old', audioFiles: [], changed() {}, async save() {} }
+      return { media, libraryFiles, changed() {}, async save() {} }
+    }
+    const lf = (ino, fileType) => ({ ino, fileType, metadata: { relPath: ino } })
+
+    it('puts ebook files in the given order, ahead of other files', async () => {
+      const item = fakeItem([lf('cover', 'image'), lf('v9', 'ebook'), lf('v1', 'ebook'), lf('v5', 'ebook')])
+      await itemOrganizer.finalizeBook(item, ['v1', 'v5', 'v9'], 'Vol. 1-9')
+      expect(item.libraryFiles.map((f) => f.ino)).to.deep.equal(['v1', 'v5', 'v9', 'cover'])
+      expect(item.media.title).to.equal('Vol. 1-9')
+    })
+
+    it('keeps unlisted ebook files after the listed ones, in their old order', async () => {
+      const item = fakeItem([lf('b', 'ebook'), lf('a', 'ebook'), lf('c', 'ebook')])
+      await itemOrganizer.finalizeBook(item, ['c'])
+      expect(item.libraryFiles.map((f) => f.ino)).to.deep.equal(['c', 'b', 'a'])
+    })
+  })
 })

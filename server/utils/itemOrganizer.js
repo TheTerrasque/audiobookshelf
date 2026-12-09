@@ -188,8 +188,8 @@ async function dropVersions(libraryItemId) {
 }
 
 /**
- * Put the book's audio files in the given order (files not listed keep their order at the end),
- * then recompute duration and chapters.
+ * Put the book's audio and ebook files in the given order (files not listed keep their order at the end),
+ * then recompute duration and chapters. Ebook files go first in libraryFiles, as PATCH /api/items/:id/ebook does.
  *
  * @param {import('../models/LibraryItem')} libraryItem expanded
  * @param {string[]} orderedInos
@@ -214,6 +214,18 @@ async function finalizeBook(libraryItem, orderedInos, title) {
   media.changed('audioFiles', true)
 
   if (title) media.title = title
+
+  const ebookFiles = libraryItem.libraryFiles.filter((lf) => lf.fileType === 'ebook')
+  if (ebookFiles.length > 1) {
+    const ebookPos = (lf) => (position.has(lf.ino) ? position.get(lf.ino) : Number.MAX_SAFE_INTEGER)
+    const sortedEbooks = ebookFiles
+      .map((lf, i) => ({ lf, i }))
+      .sort((a, b) => ebookPos(a.lf) - ebookPos(b.lf) || a.i - b.i)
+      .map(({ lf }) => lf)
+    libraryItem.libraryFiles = [...sortedEbooks, ...libraryItem.libraryFiles.filter((lf) => lf.fileType !== 'ebook')]
+    libraryItem.changed('libraryFiles', true)
+    await libraryItem.save()
+  }
 
   const included = audioFiles.filter((af) => !af.exclude)
   media.duration = included.reduce((sum, af) => sum + (isNaN(af.duration) ? 0 : af.duration), 0)
@@ -470,6 +482,7 @@ async function mergeLibraryItems(libraryItems, options = {}) {
     const usedDisc = new Set()
     const usedRoot = new Set()
     for (const af of li.media.audioFiles || []) orderedInos.push(af.ino)
+    for (const lf of li.libraryFiles) if (lf.fileType === 'ebook') orderedInos.push(lf.ino)
     for (const lf of li.libraryFiles) {
       const isMedia = ['audio', 'ebook'].includes(lf.fileType)
       const toRoot = i === 0 && !isMedia
@@ -571,5 +584,6 @@ module.exports = {
   // exported for tests
   commonDir,
   planFileName,
-  folderNameFromTitle
+  folderNameFromTitle,
+  finalizeBook
 }

@@ -264,7 +264,7 @@ export default {
           p.resultItemId = result.libraryItemId
           note = `merge done, the merged book has id ${result.libraryItemId}; the ids ${result.removedLibraryItemIds.join(', ')} no longer exist`
         } else if (p.type === 'fileOrder') {
-          await this.$axios.$patch(`/api/items/${p.libraryItemId}/tracks`, { orderedFileData: p.orderedFileData })
+          await this.$axios.$patch(`/api/items/${p.libraryItemId}/${p.fileKind === 'ebook' ? 'ebook' : 'tracks'}`, { orderedFileData: p.orderedFileData })
           p.resultItemId = p.libraryItemId
           note = 'the new file order is saved'
         } else if (p.type === 'collection') {
