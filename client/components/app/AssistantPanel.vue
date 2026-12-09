@@ -91,7 +91,7 @@
               <button type="button" class="text-xs text-gray-300 hover:text-white underline grow text-left" :disabled="turn.batchApplying" @click="toggleAll(turn)">
                 {{ selectedProposals(turn).length === pendingProposals(turn).length ? $strings.LabelDeselectAll : $strings.LabelSelectAll }}
               </button>
-              <ui-btn small color="bg-success" :loading="turn.batchApplying" :disabled="sending || !selectedProposals(turn).length" @click="applySelectedClick(turn)">{{ $getString('ButtonAssistantApplySelected', [selectedProposals(turn).length]) }}</ui-btn>
+              <ui-btn small color="bg-success" :loading="turn.batchApplying" :disabled="sending || isApplyingOne(turn) || !selectedProposals(turn).length" @click="applySelectedClick(turn)">{{ $getString('ButtonAssistantApplySelected', [selectedProposals(turn).length]) }}</ui-btn>
             </template>
           </div>
         </div>
@@ -304,7 +304,11 @@ export default {
       return (turn.proposals || []).filter((p) => p.status !== 'applied')
     },
     selectedProposals(turn) {
-      return this.pendingProposals(turn).filter((p) => p.selected)
+      // A proposal being applied on its own right now must not be sent twice
+      return this.pendingProposals(turn).filter((p) => p.selected && p.status !== 'applying')
+    },
+    isApplyingOne(turn) {
+      return (turn.proposals || []).some((p) => p.status === 'applying')
     },
     toggleAll(turn) {
       const select = this.selectedProposals(turn).length !== this.pendingProposals(turn).length
@@ -339,6 +343,7 @@ export default {
     },
     /** @returns {Promise<boolean>} whether it was applied */
     async apply(p, quiet = false) {
+      if (p.status === 'applying' || p.status === 'applied') return p.status === 'applied'
       p.status = 'applying'
       p.error = null
       try {
